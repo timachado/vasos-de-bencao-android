@@ -22,7 +22,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle :app:assembleDebug
+      - run: gradle :app:testDebugUnitTest :app:assembleDebug
       - name: Conferir as duas artes no APK
         run: |
           set -eo pipefail
@@ -36,3 +36,4 @@ jobs:
         with:
           name: Vasos-de-Bencao-teste
           path: app/build/outputs/apk/debug/*.apk
+

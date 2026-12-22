@@ -8,6 +8,7 @@ import javax.net.ssl.HttpsURLConnection
 
 data class CloudSession(val access:String,val refresh:String,val role:String,val expiresAt:Long)
 data class CloudCatalog(val revision:Long,val songs:JSONArray,val repertories:JSONArray)
+class CatalogConflictException: IllegalStateException("O catálogo foi alterado. Atualize para conferir antes de publicar novamente.")
 object Cloud {
  private const val BASE="https://rjkgjbfssokqvpemqgwi.supabase.co"
  private const val KEY="sb_publishable_Km8XOQ_1ltYgZEtnDiRfEg_cwe6mpWt"
@@ -44,7 +45,8 @@ object Cloud {
  suspend fun publish(session:CloudSession,revision:Long,songs:JSONArray,sets:JSONArray):CloudCatalog{
   require(session.role=="leader")
   val a=JSONArray(request("/rest/v1/catalog?id=eq.1&revision=eq."+revision,"PATCH",session.access,JSONObject().put("revision",revision+1).put("songs",songs).put("repertories",sets),"return=representation"))
-  if(a.length()!=1)throw IllegalStateException("Catálogo alterado ou acesso negado. Atualize antes de publicar.")
+  if(a.length()!=1)throw CatalogConflictException()
   val o=a.getJSONObject(0);return CloudCatalog(o.getLong("revision"),o.getJSONArray("songs"),o.getJSONArray("repertories"))
  }
 }
+
