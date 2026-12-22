@@ -34,16 +34,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-data class Song(val title:String,val artist:String,val key:String,val category:String,val lyrics:String)
+data class Song(val title:String,val artist:String,val key:String,val category:String,val lyrics:String,val youtube:String="",val notes:String="")
 
 class MainActivity: ComponentActivity() {
  override fun onCreate(savedInstanceState:Bundle?) {
   super.onCreate(savedInstanceState)
   val prefs=getSharedPreferences("vasos",MODE_PRIVATE)
-  val songs=listOf(
+  val defaults=listOf(
    Song("Barro em Tuas mãos","Exemplo fictício","G","Adoração","[G] Molda meu coração\n[C] Guia os meus passos\n[D] Em tua luz caminharei"),
    Song("Janelas da manhã","Exemplo fictício","D","Celebração","[D] A manhã chegou\n[G] Renova nossa esperança\n[A] Cantaremos com alegria"))
   setContent {
+   var songs by remember { mutableStateOf(loadSongs(prefs,defaults)) }
+   var editing by remember { mutableStateOf<Song?>(null) }
+   var editor by remember { mutableStateOf(false) }
+   var deleting by remember { mutableStateOf<Song?>(null) }
+   fun saveSongs(value:List<Song>){songs=value;storeSongs(prefs,value)}
    val systemDark=isSystemInDarkTheme()
    var dark by remember { mutableStateOf(prefs.getBoolean("dark",systemDark)) }
    var category by remember { mutableStateOf("Todas") }
@@ -65,6 +70,8 @@ class MainActivity: ComponentActivity() {
    val navy=Color(0xFF14243D)
    val gold=Color(0xFFD9B46A)
    MaterialTheme(colorScheme=if(dark) darkColorScheme(primary=gold,onPrimary=navy,background=Color(0xFF101722),surface=Color(0xFF1C2737),surfaceVariant=Color(0xFF263449),secondaryContainer=Color(0xFF38465B),onSecondaryContainer=gold) else lightColorScheme(primary=navy,secondary=Color(0xFF80601D),background=Color(0xFFF3F5F9),surface=Color.White,surfaceVariant=Color(0xFFE8EDF5),secondaryContainer=Color(0xFFE4EAF4),onSecondaryContainer=navy)) {
+    if(editor) SongEditor(editing,onDismiss={editor=false},onSave={item->val old=editing;saveSongs(songs.filter{it.title!=old?.title}+item);if(old!=null&&old.title in favorites){favorites=favorites-old.title+item.title;prefs.edit().putStringSet("favorites",favorites).apply()};selected=if(old!=null)item else null;editor=false},existing=songs.map{it.title})
+    deleting?.let{item->AlertDialog(onDismissRequest={deleting=null},title={Text("Excluir música?")},text={Text(item.title)},confirmButton={TextButton(onClick={saveSongs(songs.filter{it.title!=item.title});favorites=favorites-item.title;prefs.edit().putStringSet("favorites",favorites).apply();selected=null;deleting=null}){Text("Excluir")}},dismissButton={TextButton(onClick={deleting=null}){Text("Cancelar")}})}
     BackHandler(selected!=null){if(stage){stage=false;auto=false}else selected=null}
     Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={ if(selected==null) NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp,modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp).clip(RoundedCornerShape(30.dp))) { listOf("Início","Músicas","Repertórios","Favoritas").forEach { name -> NavigationBarItem(selected=tab==name,onClick={tab=name},icon={Icon(when(name){"Início"->Icons.Default.Home;"Músicas"->Icons.Default.List;"Repertórios"->Icons.Default.DateRange;else->Icons.Default.Favorite},contentDescription=name)},label={Text(name,fontSize=11.sp,fontWeight=if(tab==name) FontWeight.SemiBold else FontWeight.Normal)},colors=NavigationBarItemDefaults.colors(indicatorColor=MaterialTheme.colorScheme.secondaryContainer,selectedIconColor=MaterialTheme.colorScheme.primary,selectedTextColor=MaterialTheme.colorScheme.primary)) } } }) { padding ->
      Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(scroll),verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -73,6 +80,7 @@ class MainActivity: ComponentActivity() {
        TextButton(onClick={if(stage){stage=false;auto=false}else selected=null}){Text(if(stage)"Sair do palco" else "Voltar")}
        Text(song.title,style=MaterialTheme.typography.headlineMedium)
        Text(song.artist+" • Tom "+transposeNote(song.key,shift))
+       if(!stage){Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){TextButton(onClick={editing=song;editor=true}){Text("Editar")};TextButton(onClick={deleting=song}){Text("Excluir")}};if(song.notes.isNotBlank())Text("Ensaio: "+song.notes);if(song.youtube.isNotBlank())TextButton(onClick={runCatching{startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(song.youtube)))}}){Text("Abrir YouTube")}}
        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
         OutlinedButton(onClick={shift=(shift+11)%12}){Text("Tom −")}
         Text(transposeNote(song.key,shift),fontWeight=FontWeight.Bold)
@@ -94,6 +102,7 @@ class MainActivity: ComponentActivity() {
         Column(Modifier.weight(1f).padding(top=32.dp,bottom=22.dp)){Text(if(tab=="Início") "Vasos de Benção" else tab,fontSize=32.sp,lineHeight=38.sp,fontWeight=FontWeight.Medium);Spacer(Modifier.height(5.dp));Text("Pasta de Louvor",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=15.sp)}
         FilledTonalIconButton(onClick={dark=!dark;prefs.edit().putBoolean("dark",dark).apply()}){ThemeGlyph(dark,MaterialTheme.colorScheme.primary)}
        }
+       if(tab=="Músicas"){Button(onClick={editing=null;editor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Cadastrar música")}}
        if(tab=="Início"){
         Card(shape=RoundedCornerShape(28.dp),colors=CardDefaults.cardColors(containerColor=navy,contentColor=Color.White),modifier=Modifier.fillMaxWidth()){
          Column(Modifier.padding(22.dp)){Text("LOUVOR E ADORAÇÃO",color=gold,fontSize=12.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(8.dp));Text("Cantemos juntos",fontSize=25.sp,fontWeight=FontWeight.Medium);Text("Seu repertório sempre à mão",color=Color(0xFFD4DEEC))}
@@ -138,3 +147,36 @@ fun transposeNote(note:String,shift:Int):String{
  return note.split("/").joinToString("/"){part->val m=Regex("^([A-G][#b]?)(.*)$").matchEntire(part);if(m==null)part else {val root=m.groupValues[1];val idx=names.indexOf(flats[root]?:root);if(idx<0)part else names[(idx+shift+12)%12]+m.groupValues[2]}}
 }
 fun transposeLyrics(lyrics:String,shift:Int)=Regex("\\[([^]]+)\\]").replace(lyrics){ "["+transposeNote(it.groupValues[1],shift)+"]" }
+
+fun loadSongs(prefs:android.content.SharedPreferences,defaults:List<Song>):List<Song> = runCatching {
+ val raw=prefs.getString("songs_v1",null)?:return defaults
+ val a=org.json.JSONArray(raw)
+ (0 until a.length()).map{val o=a.getJSONObject(it);Song(o.getString("title"),o.getString("artist"),o.getString("key"),o.getString("category"),o.getString("lyrics"),o.optString("youtube"),o.optString("notes"))}
+}.getOrDefault(defaults)
+fun storeSongs(prefs:android.content.SharedPreferences,songs:List<Song>){
+ val a=org.json.JSONArray()
+ songs.forEach{a.put(org.json.JSONObject().put("title",it.title).put("artist",it.artist).put("key",it.key).put("category",it.category).put("lyrics",it.lyrics).put("youtube",it.youtube).put("notes",it.notes))}
+ prefs.edit().putString("songs_v1",a.toString()).apply()
+}
+@Composable
+fun SongEditor(song:Song?,onDismiss:()->Unit,onSave:(Song)->Unit,existing:List<String>){
+ var title by remember { mutableStateOf(song?.title.orEmpty()) }
+ var artist by remember { mutableStateOf(song?.artist.orEmpty()) }
+ var key by remember { mutableStateOf(song?.key?:"C") }
+ var category by remember { mutableStateOf(song?.category?:"Adoração") }
+ var lyrics by remember { mutableStateOf(song?.lyrics.orEmpty()) }
+ var youtube by remember { mutableStateOf(song?.youtube.orEmpty()) }
+ var notes by remember { mutableStateOf(song?.notes.orEmpty()) }
+ val valid=title.isNotBlank()&&lyrics.isNotBlank()&&existing.none{it.equals(title.trim(),true)&&it!=song?.title}&&Regex("^[A-G][#b]?m?$").matches(key.trim())&&(youtube.isBlank()||runCatching{val u=android.net.Uri.parse(youtube);u.scheme=="https"&&u.host in listOf("youtube.com","www.youtube.com","youtu.be","m.youtube.com")}.getOrDefault(false))
+ AlertDialog(onDismissRequest=onDismiss,title={Text(if(song==null)"Nova música" else "Editar música")},text={
+ Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+ OutlinedTextField(title,{title=it},label={Text("Título")})
+ OutlinedTextField(artist,{artist=it},label={Text("Cantor")})
+ OutlinedTextField(key,{key=it},label={Text("Tom (ex.: C, Am)")})
+ Text("Categoria")
+ LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){items(7){i->val c=listOf("Adoração","Celebração","Harpa Cristã","Santa Ceia","Consagração","Evangelismo","Ocasiões Especiais")[i];FilterChip(selected=category==c,onClick={category=c},label={Text(c)})}}
+ OutlinedTextField(lyrics,{lyrics=it},label={Text("Letra e cifras [C]")},minLines=4)
+ OutlinedTextField(youtube,{youtube=it},label={Text("Link HTTPS do YouTube")})
+ OutlinedTextField(notes,{notes=it},label={Text("Anotações de ensaio")})
+ }},confirmButton={TextButton(enabled=valid,onClick={onSave(Song(title.trim(),artist.trim(),key.trim(),category,lyrics,youtube.trim(),notes))}){Text("Salvar")}},dismissButton={TextButton(onClick=onDismiss){Text("Cancelar")}})
+}
