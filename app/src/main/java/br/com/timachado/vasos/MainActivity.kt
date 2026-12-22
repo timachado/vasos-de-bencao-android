@@ -6,6 +6,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.scrollBy
 import android.view.WindowManager
 
@@ -46,13 +47,35 @@ class MainActivity: ComponentActivity() {
   setContent {
    var songs by remember { mutableStateOf(loadSongs(prefs,defaults)) }
    var sets by remember { mutableStateOf(loadSets(prefs)) }
+   val scope=rememberCoroutineScope()
+   var session by remember { mutableStateOf<CloudSession?>(null) }
+   var revision by remember { mutableStateOf(-1L) }
+   var busy by remember { mutableStateOf(false) }
+   var status by remember { mutableStateOf("Modo offline • entre para sincronizar") }
+   var loginDialog by remember { mutableStateOf(false) }
+   val canEdit=session?.role=="leader" && revision>=0 && !busy
+   fun acceptCatalog(c:CloudCatalog){
+    prefs.edit().putString("songs_v1",c.songs.toString()).putString("sets_v1",c.repertories.toString()).apply()
+    songs=loadSongs(prefs,defaults);sets=loadSets(prefs);revision=c.revision
+   }
+   fun sync(){val active=session?:return;busy=true;scope.launch{try{acceptCatalog(Cloud.catalog(active));status="Catálogo atualizado"}catch(e:Exception){status=e.message?:"Falha de sincronização"}finally{busy=false}}}
+   fun publish(newSongs:List<Song>,newSets:List<WorshipSet>){
+    val active=session?:return
+    if(!canEdit)return
+    busy=true
+    scope.launch{try{
+     val a=org.json.JSONArray();newSongs.forEach{a.put(org.json.JSONObject().put("title",it.title).put("artist",it.artist).put("key",it.key).put("category",it.category).put("lyrics",it.lyrics).put("youtube",it.youtube).put("notes",it.notes))}
+     val b=org.json.JSONArray();newSets.forEach{v->val e=org.json.JSONArray();v.entries.forEach{e.put(org.json.JSONArray().put(it.first).put(it.second))};b.put(org.json.JSONObject().put("id",v.id).put("title",v.title).put("date",v.date).put("entries",e))}
+     acceptCatalog(Cloud.publish(active,revision,a,b));status="Alterações publicadas"
+    }catch(e:Exception){status=e.message?:"Falha ao publicar"}finally{busy=false}}
+   }
    var setEditor by remember { mutableStateOf(false) }
    var currentSet by remember { mutableStateOf<WorshipSet?>(null) }
-   fun saveSets(v:List<WorshipSet>){sets=v;storeSets(prefs,v)}
+   fun saveSets(v:List<WorshipSet>){publish(songs,v)}
    var editing by remember { mutableStateOf<Song?>(null) }
    var editor by remember { mutableStateOf(false) }
    var deleting by remember { mutableStateOf<Song?>(null) }
-   fun saveSongs(value:List<Song>){songs=value;storeSongs(prefs,value)}
+   fun saveSongs(value:List<Song>){publish(value,sets)}
    val systemDark=isSystemInDarkTheme()
    var dark by remember { mutableStateOf(prefs.getBoolean("dark",systemDark)) }
    var category by remember { mutableStateOf("Todas") }
@@ -80,8 +103,9 @@ class MainActivity: ComponentActivity() {
    val navy=Color(0xFF14243D)
    val gold=Color(0xFFD9B46A)
    MaterialTheme(colorScheme=if(stage) darkColorScheme(primary=gold,background=Color.Black,surface=Color.Black,onBackground=Color.White,onSurface=Color.White) else if(dark) darkColorScheme(primary=gold,onPrimary=navy,background=Color(0xFF101722),surface=Color(0xFF1C2737),surfaceVariant=Color(0xFF263449),secondaryContainer=Color(0xFF38465B),onSecondaryContainer=gold) else lightColorScheme(primary=navy,secondary=Color(0xFF80601D),background=Color(0xFFF3F5F9),surface=Color.White,surfaceVariant=Color(0xFFE8EDF5),secondaryContainer=Color(0xFFE4EAF4),onSecondaryContainer=navy)) {
-    if(setEditor) SetEditor(currentSet,songs,onDismiss={setEditor=false},onSave={v->saveSets(sets.filter{it.id!=v.id}+v);setEditor=false})
-    if(editor) SongEditor(editing,onDismiss={editor=false},onSave={item->val old=editing;saveSongs(songs.filter{it.title!=old?.title}+item);if(old!=null&&old.title in favorites){favorites=favorites-old.title+item.title;prefs.edit().putStringSet("favorites",favorites).apply()};selected=if(old!=null)item else null;editor=false},existing=songs.map{it.title})
+    if(loginDialog) CloudLogin(busy,onDismiss={if(!busy)loginDialog=false},onLogin={email,password->busy=true;scope.launch{try{val active=Cloud.login(email,password);val c=Cloud.catalog(active);acceptCatalog(c);session=active;status="Catálogo atualizado";loginDialog=false}catch(e:Exception){status=e.message?:"Falha no acesso"}finally{busy=false}}},status=status)
+    if(setEditor&&canEdit) SetEditor(currentSet,songs,onDismiss={setEditor=false},onSave={v->saveSets(sets.filter{it.id!=v.id}+v);setEditor=false})
+    if(editor&&canEdit) SongEditor(editing,onDismiss={editor=false},onSave={item->val old=editing;saveSongs(songs.filter{it.title!=old?.title}+item);if(old!=null&&old.title in favorites){favorites=favorites-old.title+item.title;prefs.edit().putStringSet("favorites",favorites).apply()};selected=if(old!=null)item else null;editor=false},existing=songs.map{it.title})
     deleting?.let{item->AlertDialog(onDismissRequest={deleting=null},title={Text("Excluir música?")},text={Text(item.title)},confirmButton={TextButton(onClick={saveSongs(songs.filter{it.title!=item.title});favorites=favorites-item.title;prefs.edit().putStringSet("favorites",favorites).apply();selected=null;deleting=null}){Text("Excluir")}},dismissButton={TextButton(onClick={deleting=null}){Text("Cancelar")}})}
     BackHandler(selected!=null){if(stage){stage=false;auto=false}else selected=null}
     Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={ if(selected==null) NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp,modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp).clip(RoundedCornerShape(30.dp))) { listOf("Início","Músicas","Repertórios","Favoritas").forEach { name -> NavigationBarItem(selected=tab==name,onClick={tab=name},icon={Icon(when(name){"Início"->Icons.Default.Home;"Músicas"->Icons.Default.List;"Repertórios"->Icons.Default.DateRange;else->Icons.Default.Favorite},contentDescription=name)},label={Text(name,fontSize=11.sp,fontWeight=if(tab==name) FontWeight.SemiBold else FontWeight.Normal)},colors=NavigationBarItemDefaults.colors(indicatorColor=MaterialTheme.colorScheme.secondaryContainer,selectedIconColor=MaterialTheme.colorScheme.primary,selectedTextColor=MaterialTheme.colorScheme.primary)) } } }) { padding ->
@@ -91,7 +115,7 @@ class MainActivity: ComponentActivity() {
        TextButton(onClick={if(stage){stage=false;auto=false}else selected=null}){Text(if(stage)"Sair do palco" else "Voltar")}
        Text(song.title,style=MaterialTheme.typography.headlineMedium)
        Text(song.artist+" • Tom "+transposeNote(song.key,shift))
-       if(!stage){Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){TextButton(onClick={editing=song;editor=true}){Text("Editar")};TextButton(onClick={deleting=song}){Text("Excluir")}};if(song.notes.isNotBlank())Text("Ensaio: "+song.notes);if(song.youtube.isNotBlank())TextButton(onClick={runCatching{startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(song.youtube)))}}){Text("Abrir YouTube")}}
+       if(!stage){if(canEdit) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){TextButton(onClick={editing=song;editor=true}){Text("Editar")};TextButton(onClick={deleting=song}){Text("Excluir")}};if(song.notes.isNotBlank())Text("Ensaio: "+song.notes);if(song.youtube.isNotBlank())TextButton(onClick={runCatching{startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(song.youtube)))}}){Text("Abrir YouTube")}}
        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
         OutlinedButton(onClick={shift=(shift+11)%12}){Text("Tom −")}
         Text(transposeNote(song.key,shift),fontWeight=FontWeight.Bold)
@@ -113,7 +137,14 @@ class MainActivity: ComponentActivity() {
         Column(Modifier.weight(1f).padding(top=32.dp,bottom=22.dp)){Text(if(tab=="Início") "Vasos de Benção" else tab,fontSize=32.sp,lineHeight=38.sp,fontWeight=FontWeight.Medium);Spacer(Modifier.height(5.dp));Text("Pasta de Louvor",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=15.sp)}
         FilledTonalIconButton(onClick={dark=!dark;prefs.edit().putBoolean("dark",dark).apply()}){ThemeGlyph(dark,MaterialTheme.colorScheme.primary)}
        }
-       if(tab=="Músicas"){Button(onClick={editing=null;editor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Cadastrar música")}}
+       if(tab=="Início"){
+        Text(status,style=MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+         if(session==null) Button(enabled=!busy,onClick={loginDialog=true}){Text("Entrar")}
+         else {TextButton(enabled=!busy,onClick={sync()}){Text("Atualizar")};TextButton(enabled=!busy,onClick={session=null;revision=-1;status="Modo offline"}){Text("Sair")};Text(if(session?.role=="leader")"Líder" else "Integrante")}
+        }
+       }
+       if(tab=="Músicas"&&canEdit){Button(onClick={editing=null;editor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Cadastrar música")}}
        if(tab=="Início"){
         Card(shape=RoundedCornerShape(28.dp),colors=CardDefaults.cardColors(containerColor=navy,contentColor=Color.White),modifier=Modifier.fillMaxWidth()){
          Column(Modifier.padding(22.dp)){Text("LOUVOR E ADORAÇÃO",color=gold,fontSize=12.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(8.dp));Text("Cantemos juntos",fontSize=25.sp,fontWeight=FontWeight.Medium);Text("Seu repertório sempre à mão",color=Color(0xFFD4DEEC))}
@@ -123,7 +154,7 @@ class MainActivity: ComponentActivity() {
         }
        }
        if(tab=="Repertórios"){
-        Button(onClick={currentSet=null;setEditor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Novo repertório")}
+        if(canEdit) Button(onClick={currentSet=null;setEditor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Novo repertório")}
         if(sets.isEmpty())Text("Nenhum repertório programado",color=MaterialTheme.colorScheme.onSurfaceVariant)
         sets.sortedBy{it.date}.forEach{set->
          var confirm by remember(set.id){mutableStateOf(false)}
@@ -132,8 +163,8 @@ class MainActivity: ComponentActivity() {
            Text(set.title,style=MaterialTheme.typography.titleLarge);Text(set.date)
            set.entries.forEachIndexed{i,e->val item=songs.find{it.title==e.first};TextButton(enabled=item!=null,onClick={if(item!=null){initialShift=(0..11).firstOrNull{transposeNote(item.key,it)==e.second}?:0;selected=item}}){Text("${i+1}. ${e.first} • Tom ${e.second}")}}
            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
-            TextButton(onClick={currentSet=set;setEditor=true}){Text("Editar")}
-            TextButton(onClick={confirm=true}){Text("Excluir")}
+            if(canEdit) TextButton(onClick={currentSet=set;setEditor=true}){Text("Editar")}
+            if(canEdit) TextButton(onClick={confirm=true}){Text("Excluir")}
             TextButton(onClick={startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,set.title+" — "+set.date+"\n"+set.entries.mapIndexed{i,e->"${i+1}. ${e.first} — ${e.second}"}.joinToString("\n"))},"Compartilhar repertório"))}){Text("Compartilhar")}
            }
           }
@@ -235,4 +266,15 @@ fun SetEditor(initial:WorshipSet?,songs:List<Song>,onDismiss:()->Unit,onSave:(Wo
  Text("Adicionar músicas",fontWeight=FontWeight.Bold)
  songs.sortedBy{it.title}.forEach{song->TextButton(onClick={entries=entries+(song.title to song.key)}){Text("+ "+song.title)}}
  }},confirmButton={TextButton(enabled=title.isNotBlank()&&entries.isNotEmpty()&&entries.all{Regex("^[A-G][#b]?m?$").matches(it.second)}&&runCatching{java.time.LocalDate.parse(date)}.isSuccess,onClick={onSave(WorshipSet(initial?.id?:java.util.UUID.randomUUID().toString(),title.trim(),date,entries))}){Text("Salvar")}},dismissButton={TextButton(onClick=onDismiss){Text("Cancelar")}})
+}
+
+@Composable
+fun CloudLogin(busy:Boolean,onDismiss:()->Unit,onLogin:(String,String)->Unit,status:String){
+ var email by remember{mutableStateOf("")}
+ var password by remember{mutableStateOf("")}
+ AlertDialog(onDismissRequest=onDismiss,title={Text("Entrar no grupo")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+ OutlinedTextField(email,{email=it},label={Text("E-mail")},singleLine=true,enabled=!busy)
+ OutlinedTextField(password,{password=it},label={Text("Senha")},singleLine=true,enabled=!busy,visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
+ Text(status)
+ }},confirmButton={TextButton(enabled=!busy&&email.contains("@")&&password.isNotBlank(),onClick={onLogin(email,password)}){Text(if(busy)"Entrando..." else "Entrar")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Cancelar")}})
 }
