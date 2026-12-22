@@ -69,6 +69,7 @@ class MainActivity: ComponentActivity() {
    var status by remember { mutableStateOf("Modo offline • entre para sincronizar") }
    var loginDialog by remember { mutableStateOf(false) }
    var accessDialog by remember { mutableStateOf(false) }
+   var settingsDialog by remember { mutableStateOf(false) }
    var favorites by remember { mutableStateOf(prefs.getStringSet("favorites",emptySet())!!.toSet()) }
    var favoriteOwner by remember { mutableStateOf(prefs.getString("favorite_owner","demo")?:"demo") }
    fun switchFavorites(owner:String){
@@ -99,7 +100,7 @@ class MainActivity: ComponentActivity() {
    var editor by remember { mutableStateOf(false) }
    var deleting by remember { mutableStateOf<Song?>(null) }
    var deletingSet by remember { mutableStateOf<WorshipSet?>(null) }
-   val formOpen=editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog
+   val formOpen=editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog||settingsDialog
    fun acceptCatalog(c:CloudCatalog){
     if(!prefs.getBoolean("cloud_cache_initialized",false)){prefs.edit().putString("pre_cloud_songs",prefs.getString("songs_v1",null)).putString("pre_cloud_sets",prefs.getString("sets_v1",null)).putBoolean("cloud_cache_initialized",true).commit()}
     prefs.edit().putString("songs_v1",c.songs.toString()).putString("sets_v1",c.repertories.toString()).apply()
@@ -234,6 +235,19 @@ class MainActivity: ComponentActivity() {
       }finally{busy=false}
      }
     },status=status)
+    if(settingsDialog) AlertDialog(onDismissRequest={settingsDialog=false},title={Text("Perfil e configurações")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+     Text(if(session==null)"Visitante • modo offline" else if(session?.role=="leader")"Perfil: líder" else "Perfil: integrante")
+     Text(status,style=MaterialTheme.typography.bodySmall)
+     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Tema escuro");Switch(checked=dark,onCheckedChange={dark=it;prefs.edit().putBoolean("dark",it).apply()})}
+     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Mostrar cifras");Switch(checked=chords,onCheckedChange={chords=it})}
+     Text("Tamanho da letra: $font")
+     Slider(value=font.toFloat(),onValueChange={font=it.toInt()},valueRange=16f..42f,steps=25)
+     Text("Velocidade do modo palco")
+     Slider(value=speed,onValueChange={speed=it},valueRange=12f..96f)
+     if(session==null) TextButton(enabled=!busy,onClick={settingsDialog=false;loginDialog=true}){Text("Entrar / Ativar convite")}
+     else TextButton(enabled=!busy,onClick={settingsDialog=false;signOut()}){Text("Sair da conta")}
+     Text("Desenvolvido por T.I. Machado",style=MaterialTheme.typography.bodySmall)
+    }},confirmButton={TextButton(onClick={settingsDialog=false}){Text("Concluir")}})
     if(accessDialog&&leader) GroupAccessDialog(
      sessionProvider={val active=session?:throw AccessRevokedException();validSession(active)},
      onDismiss={accessDialog=false}
@@ -316,6 +330,7 @@ class MainActivity: ComponentActivity() {
        }
        if(tab=="Início"){
         Text(status,style=MaterialTheme.typography.bodySmall)
+        FilledTonalButton(onClick={settingsDialog=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Person,contentDescription=null);Text("  Perfil e configurações")}
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
          if(session==null) Button(enabled=!busy,onClick={loginDialog=true}){Text("Entrar / Ativar convite")}
          else {TextButton(enabled=!busy,onClick={sync()}){Text("Atualizar")};TextButton(enabled=!busy,onClick={signOut()}){Text("Sair")};Text(if(session?.role=="leader")"Líder" else "Integrante")}
