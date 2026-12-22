@@ -137,6 +137,44 @@ class MainActivity: ComponentActivity() {
     }catch(e:CancellationException){throw e}catch(e:AccessRevokedException){clearGroupAccess(e.message.orEmpty());editor=false;setEditor=false;deleting=null;deletingSet=null}catch(e:CatalogConflictException){needsReload=true;formError=e.message.orEmpty();status="Catálogo alterado em outro aparelho"}catch(e:Exception){formError=e.message?:"Falha ao publicar. Tente novamente.";status="Alterações ainda não publicadas"}finally{busy=false}}
    }
    fun resetForm(){formError="";needsReload=false;draftConflict=false}
+   var restoreDraft by remember { mutableStateOf<Pair<List<Song>,List<WorshipSet>>?>(null) }
+   val restorePicker=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()){uri->
+    if(uri!=null&&canEdit){
+     busy=true;backupStatus=""
+     scope.launch{try{
+      restoreDraft=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+       val raw=backupContext.contentResolver.openInputStream(uri)?.use{input->
+        val out=java.io.ByteArrayOutputStream();val buf=ByteArray(8192)
+        while(true){val n=input.read(buf);if(n<0)break;require(out.size()+n<=4*1024*1024);out.write(buf,0,n)}
+        out.toString("UTF-8")
+       }?:throw java.io.IOException()
+       val root=org.json.JSONObject(raw)
+       require(root.getString("format")=="vasos-catalog"&&root.getInt("version")==1)
+       val a=root.getJSONArray("songs");val b=root.getJSONArray("repertories")
+       require(a.length()<=5000&&b.length()<=5000)
+       val keyPattern=Regex("^[A-G][#b]?m?$")
+       val restoredSongs=(0 until a.length()).map{i->
+        val o=a.getJSONObject(i)
+        val item=Song(o.getString("title").trim(),o.getString("artist"),o.getString("key"),o.getString("category"),o.getString("lyrics"),o.optString("youtube"),o.optString("notes"))
+        require(item.title.isNotBlank()&&item.lyrics.isNotBlank()&&keyPattern.matches(item.key)&&item.category in categories)
+        require(item.youtube.isBlank()||android.net.Uri.parse(item.youtube).let{it.scheme=="https"&&it.host in listOf("youtube.com","www.youtube.com","youtu.be","m.youtube.com")})
+        item
+       }
+       require(restoredSongs.map{it.title.lowercase(java.util.Locale.ROOT)}.distinct().size==restoredSongs.size)
+       val titles=restoredSongs.map{it.title}.toSet()
+       val restoredSets=(0 until b.length()).map{i->
+        val o=b.getJSONObject(i);val e=o.getJSONArray("entries")
+        val entries=(0 until e.length()).map{j->val x=e.getJSONArray(j);val title=x.getString(0);val key=x.getString(1);require(title in titles&&keyPattern.matches(key));title to key}
+        val item=WorshipSet(o.getString("id"),o.getString("title"),o.getString("date"),entries)
+        require(item.id.isNotBlank()&&item.title.isNotBlank());java.time.LocalDate.parse(item.date);item
+       }
+       require(restoredSets.map{it.id}.distinct().size==restoredSets.size)
+       restoredSongs to restoredSets
+      }
+     }catch(e:CancellationException){throw e}catch(e:Exception){backupStatus="Backup inválido, incompatível ou maior que 4 MB."}finally{busy=false}}
+    }
+   }
+
    fun reloadDraft(){
     val active=session?:return
     if(busy)return
@@ -253,6 +291,7 @@ class MainActivity: ComponentActivity() {
       }finally{busy=false}
      }
     },status=status)
+    restoreDraft?.let{draft->AlertDialog(onDismissRequest={if(!busy)restoreDraft=null},title={Text("Restaurar catálogo compartilhado?")},text={Column{Text("O backup contém ${draft.first.size} músicas e ${draft.second.size} repertórios. Esta operação substituirá o catálogo de todo o grupo. Exporte uma cópia atual antes de continuar.");if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error)}},confirmButton={TextButton(enabled=canEdit&&!needsReload&&!draftConflict,onClick={publish(draft.first,draft.second){restoreDraft=null;backupStatus="Backup restaurado com sucesso."}}){Text(if(busy)"Restaurando..." else "Restaurar")}},dismissButton={TextButton(enabled=!busy,onClick={restoreDraft=null;resetForm()}){Text("Cancelar")}})}
     if(settingsDialog) AlertDialog(onDismissRequest={settingsDialog=false},title={Text("Perfil e configurações")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
      Text(if(session==null)"Visitante • modo offline" else if(session?.role=="leader")"Perfil: líder" else "Perfil: integrante")
      Text(status,style=MaterialTheme.typography.bodySmall)
@@ -264,7 +303,7 @@ class MainActivity: ComponentActivity() {
      Slider(value=speed,onValueChange={speed=it},valueRange=12f..96f)
      if(session==null) TextButton(enabled=!busy,onClick={settingsDialog=false;loginDialog=true}){Text("Entrar / Ativar convite")}
      else TextButton(enabled=!busy,onClick={settingsDialog=false;signOut()}){Text("Sair da conta")}
-     if(leader){OutlinedButton(enabled=!busy,onClick={backupPicker.launch("Vasos-backup-"+java.time.LocalDate.now()+".json")}){Text("Exportar backup do catálogo")};if(backupStatus.isNotBlank())Text(backupStatus,style=MaterialTheme.typography.bodySmall)}
+     if(leader){OutlinedButton(enabled=!busy,onClick={backupPicker.launch("Vasos-backup-"+java.time.LocalDate.now()+".json")}){Text("Exportar backup do catálogo")};OutlinedButton(enabled=canEdit,onClick={resetForm();restorePicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}){Text("Restaurar backup")};if(backupStatus.isNotBlank())Text(backupStatus,style=MaterialTheme.typography.bodySmall)}
      Text("Desenvolvido por T.I. Machado",style=MaterialTheme.typography.bodySmall)
     }},confirmButton={TextButton(onClick={settingsDialog=false}){Text("Concluir")}})
     if(accessDialog&&leader) GroupAccessDialog(
