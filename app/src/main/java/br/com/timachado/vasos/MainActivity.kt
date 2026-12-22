@@ -423,7 +423,34 @@ fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(
  var lyrics by rememberSaveable { mutableStateOf(song?.lyrics.orEmpty()) }
  var youtube by rememberSaveable { mutableStateOf(song?.youtube.orEmpty()) }
  var notes by rememberSaveable { mutableStateOf(song?.notes.orEmpty()) }
- val valid=!busy&&allowSave&&title.isNotBlank()&&lyrics.isNotBlank()&&existing.none{it.equals(title.trim(),true)&&it!=song?.title}&&Regex("^[A-G][#b]?m?$").matches(key.trim())&&(youtube.isBlank()||runCatching{val u=android.net.Uri.parse(youtube);u.scheme=="https"&&u.host in listOf("youtube.com","www.youtube.com","youtu.be","m.youtube.com")}.getOrDefault(false))
+ val importContext=LocalContext.current
+ val importScope=rememberCoroutineScope()
+ var importing by remember { mutableStateOf(false) }
+ var importError by remember { mutableStateOf("") }
+ var importedText by rememberSaveable { mutableStateOf<String?>(null) }
+ val picker=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()){uri->
+  if(uri!=null){
+   importing=true;importError=""
+   importScope.launch{
+    try{
+     val value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+      importContext.contentResolver.openInputStream(uri)?.use{input->
+       val output=java.io.ByteArrayOutputStream()
+       val buffer=ByteArray(8192)
+       while(true){val count=input.read(buffer);if(count<0)break;if(output.size()+count>262144)throw IllegalArgumentException("Arquivo maior que 256 KB.");output.write(buffer,0,count)}
+       val decoder=Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+       decoder.decode(java.nio.ByteBuffer.wrap(output.toByteArray())).toString().removePrefix("\uFEFF").replace("\r\n","\n").replace("\r","\n")
+      }?:throw IllegalArgumentException("Não foi possível abrir o arquivo.")
+     }
+     if(value.isBlank()||value.contains('\u0000'))throw IllegalArgumentException("O arquivo não contém texto válido.")
+     if(lyrics.isBlank())lyrics=value else importedText=value
+    }catch(e:CancellationException){throw e}catch(e:Exception){importError="Não foi possível importar. Use um TXT em UTF-8 de até 256 KB."}finally{importing=false}
+   }
+  }
+ }
+ importedText?.let{value->AlertDialog(onDismissRequest={importedText=null},title={Text("Substituir a letra atual?")},text={Text("O texto importado substituirá a letra neste formulário. Nada será publicado até você salvar.")},confirmButton={TextButton(onClick={lyrics=value;importedText=null}){Text("Substituir")}},dismissButton={TextButton(onClick={importedText=null}){Text("Cancelar")}})}
+
+ val valid=!busy&&!importing&&importedText==null&&allowSave&&title.isNotBlank()&&lyrics.isNotBlank()&&existing.none{it.equals(title.trim(),true)&&it!=song?.title}&&Regex("^[A-G][#b]?m?$").matches(key.trim())&&(youtube.isBlank()||runCatching{val u=android.net.Uri.parse(youtube);u.scheme=="https"&&u.host in listOf("youtube.com","www.youtube.com","youtu.be","m.youtube.com")}.getOrDefault(false))
  AlertDialog(onDismissRequest=onDismiss,title={Text(if(song==null)"Nova música" else "Editar música")},text={
  Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
  if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
@@ -434,7 +461,9 @@ fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(
  Text("Categoria")
  LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){items(7){i->val c=categories[i];FilterChip(enabled=!busy,selected=category==c,onClick={category=c},label={Text(c)})}}
  Text("Use [C], [Am] ou [G/B] para inserir cifras. Cadastre letras que o grupo tenha autorização para usar.",style=MaterialTheme.typography.bodySmall)
- OutlinedTextField(lyrics,{lyrics=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Letra e cifras [C]")},minLines=4)
+ OutlinedButton(enabled=!busy&&!importing,onClick={picker.launch(arrayOf("text/plain"))},modifier=Modifier.fillMaxWidth()){Text(if(importing)"Importando..." else "Importar letra de arquivo TXT")}
+ if(importError.isNotBlank())Text(importError,color=MaterialTheme.colorScheme.error)
+ OutlinedTextField(lyrics,{lyrics=it},enabled=!busy&&!importing,modifier=Modifier.fillMaxWidth(),label={Text("Letra e cifras [C]")},minLines=4)
  OutlinedTextField(youtube,{youtube=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Link HTTPS do YouTube")})
  OutlinedTextField(notes,{notes=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Anotações de ensaio")})
  }},confirmButton={TextButton(enabled=valid,onClick={onSave(Song(title.trim(),artist.trim(),key.trim(),category,lyrics,youtube.trim(),notes))}){Text(if(busy)"Salvando..." else "Salvar")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Cancelar")}})
