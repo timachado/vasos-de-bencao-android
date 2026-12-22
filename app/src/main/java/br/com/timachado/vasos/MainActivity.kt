@@ -2,6 +2,9 @@ package br.com.timachado.vasos
 
 import android.os.Bundle
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -105,9 +108,19 @@ class MainActivity: ComponentActivity() {
    }
    LaunchedEffect(selected,tab){scroll.scrollTo(0)}
 
+   var opening by remember { mutableStateOf(true) }
+   LaunchedEffect(Unit){delay(1400);opening=false}
    val navy=Color(0xFF14243D)
    val gold=Color(0xFFD9B46A)
    MaterialTheme(colorScheme=if(stage) darkColorScheme(primary=gold,background=Color.Black,surface=Color.Black,onBackground=Color.White,onSurface=Color.White) else if(dark) darkColorScheme(primary=gold,onPrimary=navy,background=Color(0xFF101722),surface=Color(0xFF1C2737),surfaceVariant=Color(0xFF263449),secondaryContainer=Color(0xFF38465B),onSecondaryContainer=gold) else lightColorScheme(primary=navy,secondary=Color(0xFF80601D),background=Color(0xFFF3F5F9),surface=Color.White,surfaceVariant=Color(0xFFE8EDF5),secondaryContainer=Color(0xFFE4EAF4),onSecondaryContainer=navy)) {
+    if(opening){
+     Box(Modifier.fillMaxSize().background(Color.Black),contentAlignment=Alignment.Center){
+      Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(16.dp)){
+       BrandLogo(true,Modifier.fillMaxWidth(.82f).aspectRatio(1f))
+       Text("Desenvolvido por T.I. Machado",color=Color(0xFFD9B46A),fontSize=13.sp)
+      }
+     }
+    }else{
     if(loginDialog) CloudLogin(busy,onDismiss={if(!busy)loginDialog=false},onLogin={email,password->busy=true;scope.launch{try{val active=Cloud.login(email,password);val c=Cloud.catalog(active);acceptCatalog(c);session=active;status="Catálogo atualizado";loginDialog=false}catch(e:Exception){status=e.message?:"Falha no acesso"}finally{busy=false}}},status=status)
     if(setEditor&&canEdit) SetEditor(currentSet,songs,onDismiss={setEditor=false},onSave={v->saveSets(sets.filter{it.id!=v.id}+v);setEditor=false})
     if(editor&&canEdit) SongEditor(editing,onDismiss={editor=false},onSave={item->val old=editing;saveSongs(songs.filter{it.title!=old?.title}+item);if(old!=null&&old.title in favorites){favorites=favorites-old.title+item.title;prefs.edit().putStringSet("favorites",favorites).apply()};selected=if(old!=null)item else null;editor=false},existing=songs.map{it.title})
@@ -139,7 +152,7 @@ class MainActivity: ComponentActivity() {
        if(!stage) OutlinedButton(onClick={startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,song.title+" — Tom "+transposeNote(song.key,shift)+"\n"+transposeLyrics(song.lyrics,shift))},"Compartilhar"))}){Text("Compartilhar")}
       } else {
        Row(Modifier.fillMaxWidth().padding(top=12.dp),verticalAlignment=Alignment.CenterVertically){
-        Column(Modifier.weight(1f).padding(top=32.dp,bottom=22.dp)){Text(if(tab=="Início") "Vasos de Benção" else tab,fontSize=32.sp,lineHeight=38.sp,fontWeight=FontWeight.Medium);Spacer(Modifier.height(5.dp));Text("Pasta de Louvor",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=15.sp)}
+        Column(Modifier.weight(1f).padding(top=32.dp,bottom=22.dp)){Text(if(tab=="Início") "Vasos de Bênção" else tab,fontSize=32.sp,lineHeight=38.sp,fontWeight=FontWeight.Medium);Spacer(Modifier.height(5.dp));Text("Pasta de Louvor",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=15.sp)}
         FilledTonalIconButton(onClick={dark=!dark;prefs.edit().putBoolean("dark",dark).apply()}){ThemeGlyph(dark,MaterialTheme.colorScheme.primary)}
        }
        if(tab=="Início"){
@@ -151,6 +164,7 @@ class MainActivity: ComponentActivity() {
        }
        if(tab=="Músicas"&&canEdit){Button(onClick={editing=null;editor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Cadastrar música")}}
        if(tab=="Início"){
+        BrandLogo(dark,Modifier.fillMaxWidth().height(180.dp))
         Card(shape=RoundedCornerShape(28.dp),colors=CardDefaults.cardColors(containerColor=navy,contentColor=Color.White),modifier=Modifier.fillMaxWidth()){
          Column(Modifier.padding(22.dp)){Text("LOUVOR E ADORAÇÃO",color=gold,fontSize=12.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(8.dp));Text("Cantemos juntos",fontSize=25.sp,fontWeight=FontWeight.Medium);Text("Seu repertório sempre à mão",color=Color(0xFFD4DEEC))}
         }
@@ -189,6 +203,7 @@ class MainActivity: ComponentActivity() {
      }
     }
    }
+    }
   }
  }
 }
@@ -282,4 +297,12 @@ fun CloudLogin(busy:Boolean,onDismiss:()->Unit,onLogin:(String,String)->Unit,sta
  OutlinedTextField(password,{password=it},label={Text("Senha")},singleLine=true,enabled=!busy,visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
  Text(status)
  }},confirmButton={TextButton(enabled=!busy&&email.contains("@")&&password.isNotBlank(),onClick={onLogin(email,password)}){Text(if(busy)"Entrando..." else "Entrar")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Cancelar")}})
+}
+
+@Composable
+fun BrandLogo(dark:Boolean,modifier:Modifier=Modifier){
+ val context=LocalContext.current
+ val bitmap=remember(dark){runCatching{context.assets.open(if(dark)"brand_dark.jpg" else "brand_light.jpg").use{android.graphics.BitmapFactory.decodeStream(it)?.asImageBitmap()}}.getOrNull()}
+ if(bitmap!=null)Image(bitmap,"Vasos de Bênção",modifier,contentScale=androidx.compose.ui.layout.ContentScale.Fit)
+ else Image(androidx.compose.ui.res.painterResource(R.drawable.ic_vasos),"Vasos de Bênção",modifier,contentScale=androidx.compose.ui.layout.ContentScale.Fit)
 }
