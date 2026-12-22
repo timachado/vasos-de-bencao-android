@@ -6,7 +6,7 @@ import kotlinx.coroutines.withContext
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
-data class CloudSession(val access:String,val refresh:String,val role:String)
+data class CloudSession(val access:String,val refresh:String,val role:String,val expiresAt:Long)
 data class CloudCatalog(val revision:Long,val songs:JSONArray,val repertories:JSONArray)
 object Cloud {
  private const val BASE="https://rjkgjbfssokqvpemqgwi.supabase.co"
@@ -26,10 +26,14 @@ object Cloud {
  }
  suspend fun login(email:String,password:String):CloudSession{
   val o=JSONObject(request("/auth/v1/token?grant_type=password","POST",body=JSONObject().put("email",email.trim()).put("password",password)))
+  return sessionFrom(o)
+ }
+ suspend fun refresh(session:CloudSession):CloudSession=sessionFrom(JSONObject(request("/auth/v1/token?grant_type=refresh_token","POST",body=JSONObject().put("refresh_token",session.refresh))))
+ private suspend fun sessionFrom(o:JSONObject):CloudSession{
   val access=o.getString("access_token")
   val roles=JSONArray(request("/rest/v1/memberships?select=role",token=access))
   if(roles.length()!=1)throw IllegalStateException("Acesso ainda não liberado pelo administrador")
-  return CloudSession(access,o.getString("refresh_token"),roles.getJSONObject(0).getString("role"))
+  return CloudSession(access,o.getString("refresh_token"),roles.getJSONObject(0).getString("role"),System.currentTimeMillis()+o.optLong("expires_in",3600)*1000)
  }
  suspend fun catalog(session:CloudSession):CloudCatalog{
   val a=JSONArray(request("/rest/v1/catalog?id=eq.1&select=revision,songs,repertories",token=session.access))
