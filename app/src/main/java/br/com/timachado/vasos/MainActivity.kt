@@ -94,6 +94,24 @@ class MainActivity: ComponentActivity() {
    var draftConflict by remember { mutableStateOf(false) }
    val leader=session?.role=="leader" && revision>=0
    val canEdit=leader && !busy
+   var backupStatus by remember { mutableStateOf("") }
+   val backupContext=LocalContext.current
+   val backupPicker=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")){uri->
+    if(uri!=null&&leader&&!busy){
+     val payload=org.json.JSONObject().put("format","vasos-catalog").put("version",1).put("revision",revision)
+     val a=org.json.JSONArray()
+     songs.forEach{a.put(org.json.JSONObject().put("title",it.title).put("artist",it.artist).put("key",it.key).put("category",it.category).put("lyrics",it.lyrics).put("youtube",it.youtube).put("notes",it.notes))}
+     val b=org.json.JSONArray()
+     sets.forEach{v->val e=org.json.JSONArray();v.entries.forEach{e.put(org.json.JSONArray().put(it.first).put(it.second))};b.put(org.json.JSONObject().put("id",v.id).put("title",v.title).put("date",v.date).put("entries",e))}
+     val bytes=payload.put("songs",a).put("repertories",b).toString(2).toByteArray(Charsets.UTF_8)
+     busy=true
+     scope.launch{try{
+      kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){backupContext.contentResolver.openOutputStream(uri,"wt")?.use{it.write(bytes)}?:throw java.io.IOException("Arquivo indisponível")}
+      backupStatus="Backup exportado com sucesso."
+     }catch(e:CancellationException){throw e}catch(e:Exception){backupStatus="Não foi possível salvar o backup."}finally{busy=false}}
+    }
+   }
+
    var setEditor by remember { mutableStateOf(false) }
    var currentSet by remember { mutableStateOf<WorshipSet?>(null) }
    var editing by remember { mutableStateOf<Song?>(null) }
@@ -246,6 +264,7 @@ class MainActivity: ComponentActivity() {
      Slider(value=speed,onValueChange={speed=it},valueRange=12f..96f)
      if(session==null) TextButton(enabled=!busy,onClick={settingsDialog=false;loginDialog=true}){Text("Entrar / Ativar convite")}
      else TextButton(enabled=!busy,onClick={settingsDialog=false;signOut()}){Text("Sair da conta")}
+     if(leader){OutlinedButton(enabled=!busy,onClick={backupPicker.launch("Vasos-backup-"+java.time.LocalDate.now()+".json")}){Text("Exportar backup do catálogo")};if(backupStatus.isNotBlank())Text(backupStatus,style=MaterialTheme.typography.bodySmall)}
      Text("Desenvolvido por T.I. Machado",style=MaterialTheme.typography.bodySmall)
     }},confirmButton={TextButton(onClick={settingsDialog=false}){Text("Concluir")}})
     if(accessDialog&&leader) GroupAccessDialog(
