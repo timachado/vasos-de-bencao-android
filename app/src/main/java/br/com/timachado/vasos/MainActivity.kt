@@ -253,7 +253,16 @@ class MainActivity: ComponentActivity() {
      }){Text(if(busy)"Excluindo..." else "Excluir")}},dismissButton={TextButton(enabled=!busy,onClick={deleting=null}){Text("Cancelar")}})
     }
     deletingSet?.let{set->AlertDialog(onDismissRequest={if(!busy)deletingSet=null},title={Text("Excluir repertório?")},text={Column{Text(set.title);if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error);if(needsReload)TextButton(enabled=!busy,onClick={reloadDraft()}){Text("Atualizar catálogo")}}},confirmButton={TextButton(enabled=canEdit&&!needsReload&&!draftConflict,onClick={publish(songs,sets.filter{it.id!=set.id}){deletingSet=null}}){Text(if(busy)"Excluindo..." else "Excluir")}},dismissButton={TextButton(enabled=!busy,onClick={deletingSet=null}){Text("Cancelar")}})}
-    BackHandler(selected!=null){if(stage){stage=false;auto=false}else selected=null}
+    var confirmExit by remember { mutableStateOf(false) }
+     BackHandler(!formOpen&&!confirmExit){
+      when {
+       stage -> {stage=false;auto=false}
+       selected!=null -> {selected=null;openedSet=null;entryIndex=-1}
+       tab!="Início" -> {tab="Início";category="Todas";search=""}
+       else -> confirmExit=true
+      }
+     }
+     if(confirmExit) AlertDialog(onDismissRequest={confirmExit=false},title={Text("Sair do aplicativo?")},text={Text("Você pode voltar aos seus louvores quando quiser.")},confirmButton={TextButton(onClick={confirmExit=false;finish()}){Text("Sair")}},dismissButton={TextButton(onClick={confirmExit=false}){Text("Continuar")}})
     val stageSong=selected
     if(stage && stageSong!=null){
      Surface(color=Color.Black,contentColor=Color.White){StageReader(stageSong,shift,chords,font.coerceAtLeast(30),auto,speed,scroll,
