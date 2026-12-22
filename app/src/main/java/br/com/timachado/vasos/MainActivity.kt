@@ -55,10 +55,12 @@ class MainActivity: ComponentActivity() {
    var loginDialog by remember { mutableStateOf(false) }
    val canEdit=session?.role=="leader" && revision>=0 && !busy
    fun acceptCatalog(c:CloudCatalog){
+    if(!prefs.getBoolean("cloud_cache_initialized",false)){prefs.edit().putString("pre_cloud_songs",prefs.getString("songs_v1",null)).putString("pre_cloud_sets",prefs.getString("sets_v1",null)).putBoolean("cloud_cache_initialized",true).commit()}
     prefs.edit().putString("songs_v1",c.songs.toString()).putString("sets_v1",c.repertories.toString()).apply()
     songs=loadSongs(prefs,defaults);sets=loadSets(prefs);revision=c.revision
    }
-   fun sync(){val active=session?:return;busy=true;scope.launch{try{acceptCatalog(Cloud.catalog(active));status="Catálogo atualizado"}catch(e:Exception){status=e.message?:"Falha de sincronização"}finally{busy=false}}}
+   suspend fun validSession(active:CloudSession):CloudSession{if(System.currentTimeMillis()<active.expiresAt-60000)return active;val renewed=Cloud.refresh(active);session=renewed;return renewed}
+   fun sync(){val active=session?:return;busy=true;scope.launch{try{acceptCatalog(Cloud.catalog(validSession(active)));status="Catálogo atualizado"}catch(e:Exception){status=e.message?:"Falha de sincronização"}finally{busy=false}}}
    fun publish(newSongs:List<Song>,newSets:List<WorshipSet>){
     val active=session?:return
     if(!canEdit)return
@@ -66,8 +68,11 @@ class MainActivity: ComponentActivity() {
     scope.launch{try{
      val a=org.json.JSONArray();newSongs.forEach{a.put(org.json.JSONObject().put("title",it.title).put("artist",it.artist).put("key",it.key).put("category",it.category).put("lyrics",it.lyrics).put("youtube",it.youtube).put("notes",it.notes))}
      val b=org.json.JSONArray();newSets.forEach{v->val e=org.json.JSONArray();v.entries.forEach{e.put(org.json.JSONArray().put(it.first).put(it.second))};b.put(org.json.JSONObject().put("id",v.id).put("title",v.title).put("date",v.date).put("entries",e))}
-     acceptCatalog(Cloud.publish(active,revision,a,b));status="Alterações publicadas"
+     acceptCatalog(Cloud.publish(validSession(active),revision,a,b));status="Alterações publicadas"
     }catch(e:Exception){status=e.message?:"Falha ao publicar"}finally{busy=false}}
+   }
+   LaunchedEffect(session!=null){
+    while(session!=null){delay(60000);if(!busy&&session!=null)sync()}
    }
    var setEditor by remember { mutableStateOf(false) }
    var currentSet by remember { mutableStateOf<WorshipSet?>(null) }
