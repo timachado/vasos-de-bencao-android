@@ -22,7 +22,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle :app:testDebugUnitTest :app:assembleDebug
+      - run: gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
       - name: Conferir as duas artes no APK
         run: |
           set -eo pipefail
@@ -37,3 +37,29 @@ jobs:
           name: Vasos-de-Bencao-teste
           path: app/build/outputs/apk/debug/*.apk
 
+      - name: Conferir pacote de produção
+        run: |
+          set -eo pipefail
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -f "$apk"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$AAPT" dump badging "$apk" > /tmp/vasos-badging.txt
+          if grep -q 'application-debuggable' /tmp/vasos-badging.txt; then
+            echo "Pacote de produção não pode ser depurável"
+            exit 1
+          fi
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import hashlib
+          apk=Path("app/build/outputs/apk/release/app-release-unsigned.apk")
+          with ZipFile(apk) as z:
+              hashes={hashlib.sha256(z.read(entry)).digest() for entry in z.namelist() if entry.startswith("res/")}
+          for theme in ("light","dark"):
+              art=Path("app/src/main/res/drawable-nodpi")/f"brand_{theme}.webp"
+              assert hashlib.sha256(art.read_bytes()).digest() in hashes, f"Arte ausente: {theme}"
+          PYTHON
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vasos-de-Bencao-release-sem-assinatura
+          path: app/build/outputs/apk/release/app-release-unsigned.apk

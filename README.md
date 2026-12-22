@@ -14,9 +14,9 @@ Cadastre apenas conteúdo que o grupo tem autorização para utilizar. O aplicat
 
 ## Compilação e distribuição
 
-O fluxo Android APK no GitHub Actions executa testes unitários, compila o APK de depuração e verifica se as artes originais estão presentes no pacote. O artefato fica disponível na página da execução.
+O fluxo Android APK executa os testes unitários e gera o APK de depuração e o APK de produção sem assinatura. Verifica as duas artes originais e que o pacote de produção não permite depuração. Os artefatos ficam disponíveis na execução.
 
-O APK de depuração é destinado a testes. Para distribuir ao grupo, gere um APK de produção assinado com uma chave permanente e faça testes de instalação, atualização, leitura offline, sincronização e uso no palco em dispositivos reais. A distribuição direta pode ser feita por um link privado ou pelo WhatsApp. Para publicação na Play Store, prepare um Android App Bundle assinado, a ficha do aplicativo e a declaração de privacidade.
+O APK de depuração é destinado a testes. A chave permanente de produção fica em armazenamento privado, fora do repositório. A equipe pode assinar o APK de produção sem assinatura usando scripts/sign-release.sh e as ferramentas Android SDK Build Tools; sempre reutilize a mesma chave e aumente versionCode nas novas versões. Faça testes de instalação, atualização, leitura offline, sincronização e uso no palco em dispositivos reais. A distribuição direta pode ser feita por um link privado ou pelo WhatsApp. Para publicação na Play Store, prepare um Android App Bundle assinado, a ficha do aplicativo e a declaração de privacidade.
 
 ## Acessos e administração
 
