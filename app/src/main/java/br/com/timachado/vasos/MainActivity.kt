@@ -62,18 +62,24 @@ class MainActivity: ComponentActivity() {
    var favorites by remember { mutableStateOf(prefs.getStringSet("favorites",emptySet())!!.toSet()) }
    var chords by remember { mutableStateOf(true) }
    var font by remember { mutableStateOf(24) }
-   var shift by remember(selected) { mutableStateOf(0) }
+   var initialShift by remember { mutableStateOf(0) }
+   var shift by remember(selected) { mutableStateOf(initialShift) }
    var stage by remember(selected) { mutableStateOf(false) }
    var auto by remember(selected) { mutableStateOf(false) }
    var speed by remember { mutableStateOf(2f) }
    val scroll=rememberScrollState()
    LaunchedEffect(auto,stage,speed){while(auto&&stage){delay(40);if(scroll.value>=scroll.maxValue){auto=false;break};scroll.scrollBy(speed)}}
-   DisposableEffect(stage){if(stage)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);onDispose{window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)}}
+   DisposableEffect(stage){
+    val controller=androidx.core.view.WindowCompat.getInsetsController(window,window.decorView)
+    if(stage){window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);controller.systemBarsBehavior=androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE;controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())}
+    else {window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())}
+    onDispose{window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())}
+   }
    LaunchedEffect(selected,tab){scroll.scrollTo(0)}
 
    val navy=Color(0xFF14243D)
    val gold=Color(0xFFD9B46A)
-   MaterialTheme(colorScheme=if(dark) darkColorScheme(primary=gold,onPrimary=navy,background=Color(0xFF101722),surface=Color(0xFF1C2737),surfaceVariant=Color(0xFF263449),secondaryContainer=Color(0xFF38465B),onSecondaryContainer=gold) else lightColorScheme(primary=navy,secondary=Color(0xFF80601D),background=Color(0xFFF3F5F9),surface=Color.White,surfaceVariant=Color(0xFFE8EDF5),secondaryContainer=Color(0xFFE4EAF4),onSecondaryContainer=navy)) {
+   MaterialTheme(colorScheme=if(stage) darkColorScheme(primary=gold,background=Color.Black,surface=Color.Black,onBackground=Color.White,onSurface=Color.White) else if(dark) darkColorScheme(primary=gold,onPrimary=navy,background=Color(0xFF101722),surface=Color(0xFF1C2737),surfaceVariant=Color(0xFF263449),secondaryContainer=Color(0xFF38465B),onSecondaryContainer=gold) else lightColorScheme(primary=navy,secondary=Color(0xFF80601D),background=Color(0xFFF3F5F9),surface=Color.White,surfaceVariant=Color(0xFFE8EDF5),secondaryContainer=Color(0xFFE4EAF4),onSecondaryContainer=navy)) {
     if(setEditor) SetEditor(currentSet,songs,onDismiss={setEditor=false},onSave={v->saveSets(sets.filter{it.id!=v.id}+v);setEditor=false})
     if(editor) SongEditor(editing,onDismiss={editor=false},onSave={item->val old=editing;saveSongs(songs.filter{it.title!=old?.title}+item);if(old!=null&&old.title in favorites){favorites=favorites-old.title+item.title;prefs.edit().putStringSet("favorites",favorites).apply()};selected=if(old!=null)item else null;editor=false},existing=songs.map{it.title})
     deleting?.let{item->AlertDialog(onDismissRequest={deleting=null},title={Text("Excluir música?")},text={Text(item.title)},confirmButton={TextButton(onClick={saveSongs(songs.filter{it.title!=item.title});favorites=favorites-item.title;prefs.edit().putStringSet("favorites",favorites).apply();selected=null;deleting=null}){Text("Excluir")}},dismissButton={TextButton(onClick={deleting=null}){Text("Cancelar")}})}
@@ -100,8 +106,8 @@ class MainActivity: ComponentActivity() {
         OutlinedButton(onClick={font=(font-2).coerceAtLeast(16)}){Text("A-")}
        }
        Text(if(chords)transposeLyrics(song.lyrics,shift) else song.lyrics.replace(Regex("\\[[^]]+\\]"),""),fontSize=(if(stage)font.coerceAtLeast(30) else font).sp,lineHeight=((if(stage)font.coerceAtLeast(30) else font)+10).sp)
-       Button(onClick={favorites=if(song.title in favorites) favorites-song.title else favorites+song.title;prefs.edit().putStringSet("favorites",favorites).apply()}){Text(if(song.title in favorites)"Remover favorito" else "Favoritar")}
-       OutlinedButton(onClick={startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,song.title+" — Tom "+transposeNote(song.key,shift)+"\n"+transposeLyrics(song.lyrics,shift))},"Compartilhar"))}){Text("Compartilhar")}
+       if(!stage) Button(onClick={favorites=if(song.title in favorites) favorites-song.title else favorites+song.title;prefs.edit().putStringSet("favorites",favorites).apply()}){Text(if(song.title in favorites)"Remover favorito" else "Favoritar")}
+       if(!stage) OutlinedButton(onClick={startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,song.title+" — Tom "+transposeNote(song.key,shift)+"\n"+transposeLyrics(song.lyrics,shift))},"Compartilhar"))}){Text("Compartilhar")}
       } else {
        Row(Modifier.fillMaxWidth().padding(top=12.dp),verticalAlignment=Alignment.CenterVertically){
         Column(Modifier.weight(1f).padding(top=32.dp,bottom=22.dp)){Text(if(tab=="Início") "Vasos de Benção" else tab,fontSize=32.sp,lineHeight=38.sp,fontWeight=FontWeight.Medium);Spacer(Modifier.height(5.dp));Text("Pasta de Louvor",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=15.sp)}
@@ -124,7 +130,7 @@ class MainActivity: ComponentActivity() {
          Card(shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
           Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
            Text(set.title,style=MaterialTheme.typography.titleLarge);Text(set.date)
-           set.entries.forEachIndexed{i,e->Text("${i+1}. ${e.first} • Tom ${e.second}")}
+           set.entries.forEachIndexed{i,e->val item=songs.find{it.title==e.first};TextButton(enabled=item!=null,onClick={if(item!=null){initialShift=(0..11).firstOrNull{transposeNote(item.key,it)==e.second}?:0;selected=item}}){Text("${i+1}. ${e.first} • Tom ${e.second}")}}
            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
             TextButton(onClick={currentSet=set;setEditor=true}){Text("Editar")}
             TextButton(onClick={confirm=true}){Text("Excluir")}
@@ -140,7 +146,7 @@ class MainActivity: ComponentActivity() {
         LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){items(8){i->val c=listOf("Todas","Adoração","Celebração","Harpa Cristã","Santa Ceia","Consagração","Evangelismo","Ocasiões Especiais")[i];FilterChip(selected=category==c,onClick={category=c},label={Text(c)})}}
         Text(if(tab=="Favoritas") "Suas favoritas" else "Músicas",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
         songs.filter{(category=="Todas"||it.category==category)&&(tab!="Favoritas"||it.title in favorites)&&listOf(it.title,it.artist,it.key,it.category,it.lyrics).any{v->v.contains(search,true)}}.sortedBy{it.title}.forEach{item->
-         Card(onClick={selected=item},shape=RoundedCornerShape(24.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),modifier=Modifier.fillMaxWidth()){Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceVariant){Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){Icon(Icons.Default.List,contentDescription=null,tint=MaterialTheme.colorScheme.primary)}};Column(Modifier.weight(1f)){Text(item.title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);Text(item.category+" • Tom "+item.key,color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp)};IconButton(onClick={favorites=if(item.title in favorites) favorites-item.title else favorites+item.title;prefs.edit().putStringSet("favorites",favorites).apply()}){Icon(if(item.title in favorites) Icons.Default.Favorite else Icons.Default.FavoriteBorder,contentDescription="Favoritar",tint=if(item.title in favorites) Color(0xFFC69A48) else MaterialTheme.colorScheme.onSurfaceVariant)}}}
+         Card(onClick={initialShift=0;selected=item},shape=RoundedCornerShape(24.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),modifier=Modifier.fillMaxWidth()){Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceVariant){Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){Icon(Icons.Default.List,contentDescription=null,tint=MaterialTheme.colorScheme.primary)}};Column(Modifier.weight(1f)){Text(item.title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);Text(item.category+" • Tom "+item.key,color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp)};IconButton(onClick={favorites=if(item.title in favorites) favorites-item.title else favorites+item.title;prefs.edit().putStringSet("favorites",favorites).apply()}){Icon(if(item.title in favorites) Icons.Default.Favorite else Icons.Default.FavoriteBorder,contentDescription="Favoritar",tint=if(item.title in favorites) Color(0xFFC69A48) else MaterialTheme.colorScheme.onSurfaceVariant)}}}
         }
        }
       }
