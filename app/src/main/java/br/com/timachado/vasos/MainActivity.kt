@@ -3,8 +3,11 @@ package br.com.timachado.vasos
 import android.os.Bundle
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -121,9 +124,11 @@ class MainActivity: ComponentActivity() {
    val gold=Color(0xFFD9B46A)
    MaterialTheme(colorScheme=if(stage) darkColorScheme(primary=gold,background=Color.Black,surface=Color.Black,onBackground=Color.White,onSurface=Color.White) else if(dark) darkColorScheme(primary=gold,onPrimary=navy,background=Color(0xFF101722),surface=Color(0xFF1C2737),surfaceVariant=Color(0xFF263449),secondaryContainer=Color(0xFF38465B),onSecondaryContainer=gold) else lightColorScheme(primary=navy,secondary=Color(0xFF80601D),background=Color(0xFFF3F5F9),surface=Color.White,surfaceVariant=Color(0xFFE8EDF5),secondaryContainer=Color(0xFFE4EAF4),onSecondaryContainer=navy)) {
     if(opening){
+     val reveal = remember { Animatable(0f) }
+     LaunchedEffect(Unit) { reveal.animateTo(1f, tween(520)) }
      Box(Modifier.fillMaxSize().background(Color.Black),contentAlignment=Alignment.Center){
       Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(16.dp)){
-       BrandLogo(true,Modifier.fillMaxWidth(.82f).aspectRatio(1f))
+       BrandLogo(true,Modifier.fillMaxWidth(.82f).aspectRatio(1f).alpha(reveal.value))
        Text("Desenvolvido por T.I. Machado",color=Color(0xFFD9B46A),fontSize=13.sp)
       }
      }
@@ -308,8 +313,13 @@ fun CloudLogin(busy:Boolean,onDismiss:()->Unit,onLogin:(String,String)->Unit,sta
 
 @Composable
 fun BrandLogo(dark:Boolean,modifier:Modifier=Modifier){
- val context=LocalContext.current
- val bitmap=remember(dark){runCatching{context.assets.open(if(dark)"brand_dark.jpg" else "brand_light.jpg").use{android.graphics.BitmapFactory.decodeStream(it)?.asImageBitmap()}}.getOrNull()}
- if(bitmap!=null)Image(bitmap,"Vasos de Bênção",modifier,contentScale=androidx.compose.ui.layout.ContentScale.Fit)
- else Image(androidx.compose.ui.res.painterResource(R.drawable.ic_vasos),"Vasos de Bênção",modifier,contentScale=androidx.compose.ui.layout.ContentScale.Fit)
+ val logo = if (dark) R.drawable.brand_dark else R.drawable.brand_light
+ Box(modifier, contentAlignment = Alignment.Center) {
+  Image(
+   painterResource(logo),
+   contentDescription = "Vasos de Bênção",
+   modifier = Modifier.aspectRatio(1f).clip(CircleShape),
+   contentScale = androidx.compose.ui.layout.ContentScale.Crop
+  )
+ }
 }
