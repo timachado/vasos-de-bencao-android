@@ -143,9 +143,9 @@ class MainActivity: ComponentActivity() {
    }
    val systemDark=isSystemInDarkTheme()
    var dark by remember { mutableStateOf(prefs.getBoolean("dark",systemDark)) }
-   var category by remember { mutableStateOf("Todas") }
-   var tab by remember { mutableStateOf("Início") }
-   var search by remember { mutableStateOf("") }
+   var category by rememberSaveable { mutableStateOf("Todas") }
+   var tab by rememberSaveable { mutableStateOf("Início") }
+   var search by rememberSaveable { mutableStateOf("") }
    var selected by remember { mutableStateOf<Song?>(null) }
    var chords by rememberSaveable { mutableStateOf(prefs.getBoolean("show_chords",true)) }
    var font by rememberSaveable { mutableStateOf(prefs.getInt("font_size",24).coerceIn(16,42)) }
@@ -178,6 +178,11 @@ class MainActivity: ComponentActivity() {
    }
    val prevEntry=openedSet?.entries?.take(entryIndex.coerceAtLeast(0))?.any{e->songs.any{it.title==e.first}}==true
    val nextEntry=openedSet?.entries?.drop(entryIndex+1)?.any{e->songs.any{it.title==e.first}}==true
+   val homeScroll=rememberScrollState()
+   val musicScroll=rememberScrollState()
+   val setsScroll=rememberScrollState()
+   val favoritesScroll=rememberScrollState()
+   val listScroll=when(tab){"Músicas"->musicScroll;"Repertórios"->setsScroll;"Favoritas"->favoritesScroll;else->homeScroll}
    val scroll=rememberScrollState()
    val pixelsPerSecond=with(LocalDensity.current){speed.dp.toPx()}
    LaunchedEffect(auto,stage,speed,selected,entryIndex){
@@ -198,7 +203,7 @@ class MainActivity: ComponentActivity() {
     else {window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())}
     onDispose{window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())}
    }
-   LaunchedEffect(selected,tab,stage,entryIndex){scroll.scrollTo(0)}
+   LaunchedEffect(selected?.title,stage,entryIndex){scroll.scrollTo(0)}
 
    var opening by remember { mutableStateOf(true) }
    LaunchedEffect(Unit){delay(1400);opening=false}
@@ -272,7 +277,7 @@ class MainActivity: ComponentActivity() {
       onShift={shift=Math.floorMod(shift+it,12)},onRestart={scope.launch{scroll.scrollTo(0)}},
       onPrev=if(prevEntry){{stepEntry(-1)}}else null,onNext=if(nextEntry){{stepEntry(1)}}else null)}
     }else Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={ if(selected==null) NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp,modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp).clip(RoundedCornerShape(30.dp))) { listOf("Início","Músicas","Repertórios","Favoritas").forEach { name -> NavigationBarItem(selected=tab==name,onClick={tab=name;category="Todas";search=""},icon={Icon(when(name){"Início"->Icons.Default.Home;"Músicas"->Icons.Default.List;"Repertórios"->Icons.Default.DateRange;else->Icons.Default.Favorite},contentDescription=name)},label={Text(name,fontSize=11.sp,fontWeight=if(tab==name) FontWeight.SemiBold else FontWeight.Normal)},colors=NavigationBarItemDefaults.colors(indicatorColor=MaterialTheme.colorScheme.secondaryContainer,selectedIconColor=MaterialTheme.colorScheme.primary,selectedTextColor=MaterialTheme.colorScheme.primary)) } } }) { padding ->
-     Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(scroll),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+     Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(if(selected==null)listScroll else scroll),verticalArrangement=Arrangement.spacedBy(12.dp)) {
       val song=selected
       if(song!=null){
        TextButton(onClick={if(stage){stage=false;auto=false}else selected=null}){Text(if(stage)"Sair do palco" else "Voltar")}
