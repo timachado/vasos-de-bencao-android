@@ -1,6 +1,15 @@
 package br.com.timachado.vasos
 
 import android.os.Bundle
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.foundation.lazy.LazyRow
+
 import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -24,7 +33,9 @@ class MainActivity: ComponentActivity() {
    Song("Barro em Tuas mãos","Exemplo fictício","G","Adoração","[G] Molda meu coração\n[C] Guia os meus passos\n[D] Em tua luz caminharei"),
    Song("Janelas da manhã","Exemplo fictício","D","Celebração","[D] A manhã chegou\n[G] Renova nossa esperança\n[A] Cantaremos com alegria"))
   setContent {
-   var dark by remember { mutableStateOf(prefs.getBoolean("dark",false)) }
+   val systemDark=isSystemInDarkTheme()
+   var dark by remember { mutableStateOf(prefs.getBoolean("dark",systemDark)) }
+   var category by remember { mutableStateOf("Todas") }
    var tab by remember { mutableStateOf("Início") }
    var search by remember { mutableStateOf("") }
    var selected by remember { mutableStateOf<Song?>(null) }
@@ -33,8 +44,9 @@ class MainActivity: ComponentActivity() {
    var font by remember { mutableStateOf(24) }
    val navy=Color(0xFF14243D)
    val gold=Color(0xFFD9B46A)
-   MaterialTheme(colorScheme=if(dark) darkColorScheme(primary=gold) else lightColorScheme(primary=navy,secondary=Color(0xFF80601D))) {
-    Scaffold(bottomBar={ if(selected==null) NavigationBar { listOf("Início","Músicas","Repertórios","Favoritas").forEach { name -> NavigationBarItem(selected=tab==name,onClick={tab=name},icon={Text(name.take(1))},label={Text(name,fontSize=10.sp)}) } } }) { padding ->
+   MaterialTheme(colorScheme=if(dark) darkColorScheme(primary=gold,onPrimary=navy,background=Color(0xFF101722),surface=Color(0xFF1C2737),surfaceVariant=Color(0xFF263449),secondaryContainer=Color(0xFF38465B),onSecondaryContainer=gold) else lightColorScheme(primary=navy,secondary=Color(0xFF80601D),background=Color(0xFFF3F5F9),surface=Color.White,surfaceVariant=Color(0xFFE8EDF5),secondaryContainer=Color(0xFFE4EAF4),onSecondaryContainer=navy)) {
+    BackHandler(selected!=null){selected=null}
+    Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={ if(selected==null) NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp) { listOf("Início","Músicas","Repertórios","Favoritas").forEach { name -> NavigationBarItem(selected=tab==name,onClick={tab=name},icon={Icon(when(name){"Início"->Icons.Default.Home;"Músicas"->Icons.Default.List;"Repertórios"->Icons.Default.DateRange;else->Icons.Default.Favorite},contentDescription=name)},label={Text(name,fontSize=11.sp)}) } } }) { padding ->
      Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
       val song=selected
       if(song!=null){
@@ -50,14 +62,25 @@ class MainActivity: ComponentActivity() {
        Button(onClick={favorites=if(song.title in favorites) favorites-song.title else favorites+song.title;prefs.edit().putStringSet("favorites",favorites).apply()}){Text(if(song.title in favorites)"Remover favorito" else "Favoritar")}
        OutlinedButton(onClick={startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,song.title+" — Tom "+song.key+"\n"+song.lyrics)},"Compartilhar"))}){Text("Compartilhar")}
       } else {
-       Text("Vasos de Benção",style=MaterialTheme.typography.headlineMedium)
-       Text("Pasta de Louvor")
-       TextButton(onClick={dark=!dark;prefs.edit().putBoolean("dark",dark).apply()}){Text(if(dark)"Tema claro" else "Tema escuro")}
+       Row(Modifier.fillMaxWidth().padding(top=12.dp),verticalAlignment=Alignment.CenterVertically){
+        Column(Modifier.weight(1f)){Text(if(tab=="Início") "Pasta de Louvor" else tab,style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold);Text("Vasos de Benção",color=MaterialTheme.colorScheme.onSurfaceVariant)}
+        FilledTonalIconButton(onClick={dark=!dark;prefs.edit().putBoolean("dark",dark).apply()}){Icon(Icons.Default.Settings,contentDescription="Alternar tema")}
+       }
+       if(tab=="Início"){
+        Card(shape=RoundedCornerShape(28.dp),colors=CardDefaults.cardColors(containerColor=navy,contentColor=Color.White),modifier=Modifier.fillMaxWidth()){
+         Column(Modifier.padding(22.dp)){Text("LOUVOR E ADORAÇÃO",color=gold,fontSize=12.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(8.dp));Text("Cantemos juntos",fontSize=25.sp,fontWeight=FontWeight.Bold);Text("Seu repertório sempre à mão",color=Color(0xFFD4DEEC))}
+        }
+        Card(shape=RoundedCornerShape(24.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),onClick={tab="Repertórios"},modifier=Modifier.fillMaxWidth()){
+         Column(Modifier.padding(18.dp)){Text("Próximo culto",fontWeight=FontWeight.SemiBold);Text("Nenhum repertório programado",color=MaterialTheme.colorScheme.onSurfaceVariant)}
+        }
+       }
        if(tab=="Repertórios"){Text("Nenhum repertório cadastrado.")}
        else {
-        OutlinedTextField(value=search,onValueChange={search=it},label={Text("Buscar música")},modifier=Modifier.fillMaxWidth())
-        songs.filter{(tab!="Favoritas"||it.title in favorites)&&listOf(it.title,it.artist,it.key,it.category,it.lyrics).any{v->v.contains(search,true)}}.sortedBy{it.title}.forEach{item->
-         Card(onClick={selected=item},modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(18.dp)){Text(item.title,style=MaterialTheme.typography.titleLarge);Text(item.category+" • Tom "+item.key)}}
+        TextField(value=search,onValueChange={search=it},placeholder={Text("Buscar música, cantor ou tom")},leadingIcon={Icon(Icons.Default.Search,contentDescription=null)},singleLine=true,shape=RoundedCornerShape(28.dp),colors=TextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surface,unfocusedContainerColor=MaterialTheme.colorScheme.surface,focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent),modifier=Modifier.fillMaxWidth())
+        LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){items(8){i->val c=listOf("Todas","Adoração","Celebração","Harpa Cristã","Santa Ceia","Consagração","Evangelismo","Ocasiões Especiais")[i];FilterChip(selected=category==c,onClick={category=c},label={Text(c)})}}
+        Text(if(tab=="Favoritas") "Suas favoritas" else "Músicas",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+        songs.filter{(category=="Todas"||it.category==category)&&(tab!="Favoritas"||it.title in favorites)&&listOf(it.title,it.artist,it.key,it.category,it.lyrics).any{v->v.contains(search,true)}}.sortedBy{it.title}.forEach{item->
+         Card(onClick={selected=item},shape=RoundedCornerShape(24.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),modifier=Modifier.fillMaxWidth()){Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceVariant){Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){Icon(Icons.Default.List,contentDescription=null,tint=MaterialTheme.colorScheme.primary)}};Column(Modifier.weight(1f)){Text(item.title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);Text(item.category+" • Tom "+item.key,color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp)};IconButton(onClick={favorites=if(item.title in favorites) favorites-item.title else favorites+item.title;prefs.edit().putStringSet("favorites",favorites).apply()}){Icon(if(item.title in favorites) Icons.Default.Favorite else Icons.Default.FavoriteBorder,contentDescription="Favoritar",tint=if(item.title in favorites) Color(0xFFC69A48) else MaterialTheme.colorScheme.onSurfaceVariant)}}}
         }
        }
       }
