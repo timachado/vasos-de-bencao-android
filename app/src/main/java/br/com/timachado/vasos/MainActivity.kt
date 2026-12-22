@@ -68,6 +68,26 @@ class MainActivity: ComponentActivity() {
    var busy by remember { mutableStateOf(false) }
    var status by remember { mutableStateOf("Modo offline • entre para sincronizar") }
    var loginDialog by remember { mutableStateOf(false) }
+   var accessDialog by remember { mutableStateOf(false) }
+   var favorites by remember { mutableStateOf(prefs.getStringSet("favorites",emptySet())!!.toSet()) }
+   var favoriteOwner by remember { mutableStateOf(prefs.getString("favorite_owner","demo")?:"demo") }
+   fun switchFavorites(owner:String){
+    if(favoriteOwner==owner)return
+    prefs.edit().putStringSet("favorites_owner_"+favoriteOwner,favorites).apply()
+    favoriteOwner=owner
+    favorites=prefs.getStringSet("favorites_owner_"+owner,emptySet())!!.toSet()
+    prefs.edit().putString("favorite_owner",owner).putStringSet("favorites",favorites).apply()
+   }
+   fun clearGroupAccess(reason:String){
+    vault.clear();session=null;revision=-1;accessDialog=false;status=reason
+    prefs.edit().remove("songs_v1").remove("sets_v1").apply()
+    songs=defaults;sets=emptyList();switchFavorites("demo")
+   }
+   fun signOut(){
+    val active=session
+    clearGroupAccess("Você saiu do grupo")
+    if(active!=null)scope.launch{runCatching{Cloud.logout(active)}}
+   }
    var formError by remember { mutableStateOf("") }
    var needsReload by remember { mutableStateOf(false) }
    var draftConflict by remember { mutableStateOf(false) }
@@ -79,14 +99,14 @@ class MainActivity: ComponentActivity() {
    var editor by remember { mutableStateOf(false) }
    var deleting by remember { mutableStateOf<Song?>(null) }
    var deletingSet by remember { mutableStateOf<WorshipSet?>(null) }
-   val formOpen=editor||setEditor||deleting!=null||deletingSet!=null
+   val formOpen=editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog
    fun acceptCatalog(c:CloudCatalog){
     if(!prefs.getBoolean("cloud_cache_initialized",false)){prefs.edit().putString("pre_cloud_songs",prefs.getString("songs_v1",null)).putString("pre_cloud_sets",prefs.getString("sets_v1",null)).putBoolean("cloud_cache_initialized",true).commit()}
     prefs.edit().putString("songs_v1",c.songs.toString()).putString("sets_v1",c.repertories.toString()).apply()
     songs=loadSongs(prefs,defaults);sets=loadSets(prefs);revision=c.revision
    }
-   suspend fun validSession(active:CloudSession):CloudSession{if(System.currentTimeMillis()<active.expiresAt-60000)return active;val renewed=Cloud.refresh(active);session=renewed;runCatching{vault.save(renewed.refresh)};return renewed}
-   fun sync(){val active=session?:return;if(busy)return;busy=true;scope.launch{try{acceptCatalog(Cloud.catalog(validSession(active)));status="Catálogo atualizado"}catch(e:CancellationException){throw e}catch(e:Exception){status="Sem sincronização • catálogo salvo neste aparelho"}finally{busy=false}}}
+   suspend fun validSession(active:CloudSession):CloudSession{if(System.currentTimeMillis()<active.expiresAt-60000)return active;val renewed=Cloud.refresh(active);session=renewed;switchFavorites(renewed.userId);runCatching{vault.save(renewed.refresh)};return renewed}
+   fun sync(){val active=session?:return;if(busy)return;busy=true;scope.launch{try{acceptCatalog(Cloud.catalog(validSession(active)));status="Catálogo atualizado"}catch(e:CancellationException){throw e}catch(e:AccessRevokedException){clearGroupAccess(e.message.orEmpty())}catch(e:Exception){status="Sem sincronização • catálogo salvo neste aparelho"}finally{busy=false}}}
    fun publish(newSongs:List<Song>,newSets:List<WorshipSet>,onSuccess:()->Unit){
     val active=session?:return
     if(!canEdit||needsReload||draftConflict)return
@@ -95,7 +115,7 @@ class MainActivity: ComponentActivity() {
      val a=org.json.JSONArray();newSongs.forEach{a.put(org.json.JSONObject().put("title",it.title).put("artist",it.artist).put("key",it.key).put("category",it.category).put("lyrics",it.lyrics).put("youtube",it.youtube).put("notes",it.notes))}
      val b=org.json.JSONArray();newSets.forEach{v->val e=org.json.JSONArray();v.entries.forEach{e.put(org.json.JSONArray().put(it.first).put(it.second))};b.put(org.json.JSONObject().put("id",v.id).put("title",v.title).put("date",v.date).put("entries",e))}
      acceptCatalog(Cloud.publish(validSession(active),revision,a,b));status="Alterações publicadas";onSuccess()
-    }catch(e:CancellationException){throw e}catch(e:CatalogConflictException){needsReload=true;formError=e.message.orEmpty();status="Catálogo alterado em outro aparelho"}catch(e:Exception){formError=e.message?:"Falha ao publicar. Tente novamente.";status="Alterações ainda não publicadas"}finally{busy=false}}
+    }catch(e:CancellationException){throw e}catch(e:AccessRevokedException){clearGroupAccess(e.message.orEmpty());editor=false;setEditor=false;deleting=null;deletingSet=null}catch(e:CatalogConflictException){needsReload=true;formError=e.message.orEmpty();status="Catálogo alterado em outro aparelho"}catch(e:Exception){formError=e.message?:"Falha ao publicar. Tente novamente.";status="Alterações ainda não publicadas"}finally{busy=false}}
    }
    fun resetForm(){formError="";needsReload=false;draftConflict=false}
    fun reloadDraft(){
@@ -112,14 +132,14 @@ class MainActivity: ComponentActivity() {
       needsReload=false
       formError=if(draftConflict)"Este item também mudou em outro aparelho. Copie as alterações deste formulário e reabra o item atualizado." else "Catálogo atualizado. Confira e salve novamente."
       status="Catálogo atualizado"
-     }catch(e:CancellationException){throw e}catch(e:Exception){formError="Não foi possível atualizar. Verifique a internet e tente novamente."}finally{busy=false}
+     }catch(e:CancellationException){throw e}catch(e:AccessRevokedException){clearGroupAccess(e.message.orEmpty());editor=false;setEditor=false;deleting=null;deletingSet=null}catch(e:Exception){formError="Não foi possível atualizar. Verifique a internet e tente novamente."}finally{busy=false}
     }
    }
    LaunchedEffect(Unit){
     val token=vault.load()
     if(token!=null){busy=true;try{
-     val active=Cloud.refresh(CloudSession("",token,"",0L));runCatching{vault.save(active.refresh)};session=active;acceptCatalog(Cloud.catalog(active));status="Catálogo atualizado"
-    }catch(e:Exception){status="Modo offline • entre novamente se necessário"}finally{busy=false}}
+     val active=Cloud.refresh(CloudSession("",token,"",0L));runCatching{vault.save(active.refresh)};session=active;switchFavorites(active.userId);acceptCatalog(Cloud.catalog(active));status="Catálogo atualizado"
+    }catch(e:AccessRevokedException){clearGroupAccess(e.message.orEmpty())}catch(e:Exception){status="Modo offline • entre novamente se necessário"}finally{busy=false}}
    }
    val systemDark=isSystemInDarkTheme()
    var dark by remember { mutableStateOf(prefs.getBoolean("dark",systemDark)) }
@@ -127,7 +147,6 @@ class MainActivity: ComponentActivity() {
    var tab by remember { mutableStateOf("Início") }
    var search by remember { mutableStateOf("") }
    var selected by remember { mutableStateOf<Song?>(null) }
-   var favorites by remember { mutableStateOf(prefs.getStringSet("favorites",emptySet())!!.toSet()) }
    var chords by rememberSaveable { mutableStateOf(prefs.getBoolean("show_chords",true)) }
    var font by rememberSaveable { mutableStateOf(prefs.getInt("font_size",24).coerceIn(16,42)) }
    var shift by rememberSaveable { mutableStateOf(0) }
@@ -196,7 +215,24 @@ class MainActivity: ComponentActivity() {
       }
      }
     }else{
-    if(loginDialog) CloudLogin(busy,onDismiss={if(!busy)loginDialog=false},onLogin={email,password->busy=true;scope.launch{try{val active=Cloud.login(email,password);val c=Cloud.catalog(active);acceptCatalog(c);session=active;runCatching{vault.save(active.refresh)};status="Catálogo atualizado";loginDialog=false}catch(e:Exception){status=e.message?:"Falha no acesso"}finally{busy=false}}},status=status)
+    if(loginDialog) CloudLogin(busy,onDismiss={if(!busy)loginDialog=false},onLogin={login,password,code->
+     busy=true;status=if(code==null)"Entrando..." else "Ativando convite..."
+     scope.launch{
+      var activated=false
+      try{
+       if(code!=null){Cloud.activate(code,login,password);activated=true}
+       val active=Cloud.login(login,password);val c=Cloud.catalog(active)
+       switchFavorites(active.userId);acceptCatalog(c);session=active;runCatching{vault.save(active.refresh)}
+       status="Catálogo atualizado";loginDialog=false
+      }catch(e:CancellationException){throw e}catch(e:Exception){
+       status=if(activated)"Conta criada. Escolha Entrar e use seu nome de usuário e senha." else e.message?:"Falha no acesso"
+      }finally{busy=false}
+     }
+    },status=status)
+    if(accessDialog&&leader) GroupAccessDialog(
+     sessionProvider={val active=session?:throw AccessRevokedException();validSession(active)},
+     onDismiss={accessDialog=false}
+    )
     if(setEditor&&leader) SetEditor(currentSet,songs,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,onDismiss={if(!busy){setEditor=false;formError=""}},onSave={v->publish(songs,sets.filter{it.id!=v.id}+v){setEditor=false}})
     if(editor&&leader) SongEditor(editing,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,onDismiss={if(!busy){editor=false;formError=""}},onSave={item->
      val old=editing
@@ -267,8 +303,11 @@ class MainActivity: ComponentActivity() {
        if(tab=="Início"){
         Text(status,style=MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-         if(session==null) Button(enabled=!busy,onClick={loginDialog=true}){Text("Entrar")}
-         else {TextButton(enabled=!busy,onClick={sync()}){Text("Atualizar")};TextButton(enabled=!busy,onClick={vault.clear();session=null;revision=-1;status="Modo offline"}){Text("Sair")};Text(if(session?.role=="leader")"Líder" else "Integrante")}
+         if(session==null) Button(enabled=!busy,onClick={loginDialog=true}){Text("Entrar / Ativar convite")}
+         else {TextButton(enabled=!busy,onClick={sync()}){Text("Atualizar")};TextButton(enabled=!busy,onClick={signOut()}){Text("Sair")};Text(if(session?.role=="leader")"Líder" else "Integrante")}
+        }
+        if(leader) FilledTonalButton(enabled=!busy,onClick={accessDialog=true},modifier=Modifier.fillMaxWidth()){
+         Icon(Icons.Default.Person,contentDescription=null);Text("  Acessos do grupo")
         }
        }
        if(tab=="Músicas"&&canEdit){Button(onClick={resetForm();editing=null;editor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Cadastrar música")}}
@@ -408,14 +447,31 @@ fun SetEditor(initial:WorshipSet?,songs:List<Song>,busy:Boolean,error:String,all
 }
 
 @Composable
-fun CloudLogin(busy:Boolean,onDismiss:()->Unit,onLogin:(String,String)->Unit,status:String){
- var email by remember{mutableStateOf("")}
+fun CloudLogin(busy:Boolean,onDismiss:()->Unit,onLogin:(String,String,String?)->Unit,status:String){
+ var activate by rememberSaveable{mutableStateOf(false)}
+ var login by rememberSaveable{mutableStateOf("")}
  var password by remember{mutableStateOf("")}
- AlertDialog(onDismissRequest=onDismiss,title={Text("Entrar no grupo")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
- OutlinedTextField(email,{email=it},label={Text("E-mail")},singleLine=true,enabled=!busy)
- OutlinedTextField(password,{password=it},label={Text("Senha")},singleLine=true,enabled=!busy,visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
- Text(status)
- }},confirmButton={TextButton(enabled=!busy&&email.contains("@")&&password.isNotBlank(),onClick={onLogin(email,password)}){Text(if(busy)"Entrando..." else "Entrar")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Cancelar")}})
+ var code by remember{mutableStateOf("")}
+ var showPassword by remember{mutableStateOf(false)}
+ val usernameValid=validUsername(login)
+ val codeValid=validInvite(code)
+ AlertDialog(onDismissRequest=onDismiss,title={Text(if(activate)"Ativar convite" else "Entrar no grupo")},text={
+ Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+   FilterChip(selected=!activate,enabled=!busy,onClick={activate=false},label={Text("Entrar")})
+   FilterChip(selected=activate,enabled=!busy,onClick={activate=true},label={Text("Tenho convite")})
+  }
+  if(activate){
+   Text("Cole o código que recebeu do líder e crie seu usuário e senha.",style=MaterialTheme.typography.bodyMedium)
+   OutlinedTextField(code,{code=it},label={Text("Código de convite")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth())
+  }
+  OutlinedTextField(login,{login=it},label={Text(if(activate)"Crie seu usuário" else "Usuário ou e-mail")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth())
+  if(activate)Text("De 3 a 24 caracteres, sem espaços ou acentos.",style=MaterialTheme.typography.bodySmall)
+  OutlinedTextField(password,{password=it},label={Text("Senha")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth(),visualTransformation=if(showPassword)androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+    trailingIcon={TextButton(onClick={showPassword=!showPassword}){Text(if(showPassword)"Ocultar" else "Ver")}})
+  if(activate)Text("Use pelo menos 8 caracteres. Guarde seu usuário e senha.",style=MaterialTheme.typography.bodySmall)
+  Text(status,style=MaterialTheme.typography.bodyMedium)
+ }},confirmButton={TextButton(enabled=!busy&&(if(activate)usernameValid&&codeValid&&validEnrollmentPassword(password) else login.isNotBlank()&&password.isNotBlank()),onClick={onLogin(login.trim(),password,if(activate)code else null)}){Text(if(busy)"Aguarde..." else if(activate)"Ativar" else "Entrar")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Cancelar")}})
 }
 
 @Composable

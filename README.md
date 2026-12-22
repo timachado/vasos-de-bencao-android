@@ -4,9 +4,9 @@ Aplicativo nativo Android para consulta de músicas e organização de cultos. I
 
 ## Uso pelo grupo
 
-- O líder entra com a conta autorizada, atualiza o catálogo e cadastra as músicas com título, tom, letra, cifras entre colchetes, intérprete e anotações.
+- O líder ativa o convite inicial, cria seu nome de usuário e uma senha pessoal e entra no app. Depois atualiza o catálogo e cadastra as músicas com título, tom, letra, cifras entre colchetes, intérprete e anotações.
 - Para preparar um culto, abra Repertórios, escolha a data no calendário e inclua as músicas na ordem desejada. Defina o tom de cada música. Compartilhe o repertório pelo menu de compartilhamento do Android, escolhendo WhatsApp.
-- Os integrantes autorizados entram com suas contas para sincronizar o mesmo catálogo. As favoritas são pessoais e ficam no aparelho.
+- No início, o líder toca em Acessos do grupo, gera um convite individual e o compartilha pelo WhatsApp. O integrante escolhe Tenho convite, informa o código e cria seu usuário e senha. O convite vale sete dias e só pode ser usado uma vez. Os integrantes autorizados sincronizam o mesmo catálogo. As favoritas são pessoais e ficam no aparelho por conta.
 - Após sincronizar, o catálogo salvo pode ser lido offline. Para publicar alterações é preciso estar conectado com uma conta de líder. Se a publicação falhar, o formulário permanece aberto para uma nova tentativa.
 - Em um repertório, toque em Iniciar culto para entrar no modo palco. Use os botões fixos para ajustar o tom, o tamanho do texto e a rolagem. Toque em Próxima para continuar com a próxima música na ordem do culto.
 
@@ -18,5 +18,11 @@ O fluxo Android APK no GitHub Actions executa testes unitários, compila o APK d
 
 O APK de depuração é destinado a testes. Para distribuir ao grupo, gere um APK de produção assinado com uma chave permanente e faça testes de instalação, atualização, leitura offline, sincronização e uso no palco em dispositivos reais. A distribuição direta pode ser feita por um link privado ou pelo WhatsApp. Para publicação na Play Store, prepare um Android App Bundle assinado, a ficha do aplicativo e a declaração de privacidade.
 
-A concessão de acesso ao catálogo depende das contas e permissões configuradas no serviço de autenticação do grupo.
+## Acessos e administração
+
+Os convites são gerados no servidor, guardados como hash e utilizados uma única vez. O líder pode cancelar convites pendentes e remover integrantes. As permissões sobre o catálogo são verificadas pelo banco, inclusive para clientes que não usam o aplicativo. Ao sair ou quando a remoção é confirmada online, o aplicativo descarta sua cópia local do catálogo do grupo.
+
+As contas ativadas por convite têm um nome de usuário interno e senha. Não usam envio automático de e-mail. Guarde sua senha. Em caso de perda, o líder pode remover o acesso antigo do integrante e emitir outro convite; a recuperação do primeiro líder deve ser feita pelo administrador do projeto após confirmar a identidade.
+
+A função de ativação usa a credencial administrativa somente no servidor. A chave pública do aplicativo não tem permissão para criar membros ou emitir convites sem a função autorizada. O repositório não contém códigos de convite válidos nem credenciais administrativas.
 
