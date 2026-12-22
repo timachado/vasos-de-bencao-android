@@ -1,6 +1,14 @@
 package br.com.timachado.vasos
 
 import android.os.Bundle
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.gestures.scrollBy
+import android.view.WindowManager
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
@@ -45,29 +53,46 @@ class MainActivity: ComponentActivity() {
    var favorites by remember { mutableStateOf(prefs.getStringSet("favorites",emptySet())!!.toSet()) }
    var chords by remember { mutableStateOf(true) }
    var font by remember { mutableStateOf(24) }
+   var shift by remember(selected) { mutableStateOf(0) }
+   var stage by remember(selected) { mutableStateOf(false) }
+   var auto by remember(selected) { mutableStateOf(false) }
+   var speed by remember { mutableStateOf(2f) }
+   val scroll=rememberScrollState()
+   LaunchedEffect(auto,stage,speed){while(auto&&stage){delay(40);if(scroll.value>=scroll.maxValue){auto=false;break};scroll.scrollBy(speed)}}
+   DisposableEffect(stage){if(stage)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);onDispose{window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)}}
+   LaunchedEffect(selected,tab){scroll.scrollTo(0)}
+
    val navy=Color(0xFF14243D)
    val gold=Color(0xFFD9B46A)
    MaterialTheme(colorScheme=if(dark) darkColorScheme(primary=gold,onPrimary=navy,background=Color(0xFF101722),surface=Color(0xFF1C2737),surfaceVariant=Color(0xFF263449),secondaryContainer=Color(0xFF38465B),onSecondaryContainer=gold) else lightColorScheme(primary=navy,secondary=Color(0xFF80601D),background=Color(0xFFF3F5F9),surface=Color.White,surfaceVariant=Color(0xFFE8EDF5),secondaryContainer=Color(0xFFE4EAF4),onSecondaryContainer=navy)) {
-    BackHandler(selected!=null){selected=null}
+    BackHandler(selected!=null){if(stage){stage=false;auto=false}else selected=null}
     Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={ if(selected==null) NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp,modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp).clip(RoundedCornerShape(30.dp))) { listOf("Início","Músicas","Repertórios","Favoritas").forEach { name -> NavigationBarItem(selected=tab==name,onClick={tab=name},icon={Icon(when(name){"Início"->Icons.Default.Home;"Músicas"->Icons.Default.List;"Repertórios"->Icons.Default.DateRange;else->Icons.Default.Favorite},contentDescription=name)},label={Text(name,fontSize=11.sp,fontWeight=if(tab==name) FontWeight.SemiBold else FontWeight.Normal)},colors=NavigationBarItemDefaults.colors(indicatorColor=MaterialTheme.colorScheme.secondaryContainer,selectedIconColor=MaterialTheme.colorScheme.primary,selectedTextColor=MaterialTheme.colorScheme.primary)) } } }) { padding ->
-     Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+     Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(scroll),verticalArrangement=Arrangement.spacedBy(12.dp)) {
       val song=selected
       if(song!=null){
-       TextButton(onClick={selected=null}){Text("Voltar")}
+       TextButton(onClick={if(stage){stage=false;auto=false}else selected=null}){Text(if(stage)"Sair do palco" else "Voltar")}
        Text(song.title,style=MaterialTheme.typography.headlineMedium)
-       Text(song.artist+" • Tom "+song.key)
+       Text(song.artist+" • Tom "+transposeNote(song.key,shift))
+       Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        OutlinedButton(onClick={shift=(shift+11)%12}){Text("Tom −")}
+        Text(transposeNote(song.key,shift),fontWeight=FontWeight.Bold)
+        OutlinedButton(onClick={shift=(shift+1)%12}){Text("Tom +")}
+       }
+       Button(onClick={stage=!stage;auto=false}){Text(if(stage)"Modo leitura" else "Modo palco")}
+       if(stage){Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick={auto=!auto}){Text(if(auto)"Pausar" else "Rolar automaticamente")};Slider(value=speed,onValueChange={speed=it},valueRange=1f..8f,modifier=Modifier.weight(1f))}}
+
        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
         Button(onClick={chords=!chords}){Text(if(chords)"Ocultar cifras" else "Mostrar cifras")}
         OutlinedButton(onClick={font=(font+2).coerceAtMost(42)}){Text("A+")}
         OutlinedButton(onClick={font=(font-2).coerceAtLeast(16)}){Text("A-")}
        }
-       Text(if(chords)song.lyrics else song.lyrics.replace(Regex("\\[[^]]+\\]"),""),fontSize=font.sp,lineHeight=(font+10).sp)
+       Text(if(chords)transposeLyrics(song.lyrics,shift) else song.lyrics.replace(Regex("\\[[^]]+\\]"),""),fontSize=(if(stage)font.coerceAtLeast(30) else font).sp,lineHeight=((if(stage)font.coerceAtLeast(30) else font)+10).sp)
        Button(onClick={favorites=if(song.title in favorites) favorites-song.title else favorites+song.title;prefs.edit().putStringSet("favorites",favorites).apply()}){Text(if(song.title in favorites)"Remover favorito" else "Favoritar")}
-       OutlinedButton(onClick={startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,song.title+" — Tom "+song.key+"\n"+song.lyrics)},"Compartilhar"))}){Text("Compartilhar")}
+       OutlinedButton(onClick={startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,song.title+" — Tom "+transposeNote(song.key,shift)+"\n"+transposeLyrics(song.lyrics,shift))},"Compartilhar"))}){Text("Compartilhar")}
       } else {
        Row(Modifier.fillMaxWidth().padding(top=12.dp),verticalAlignment=Alignment.CenterVertically){
         Column(Modifier.weight(1f).padding(top=32.dp,bottom=22.dp)){Text(if(tab=="Início") "Vasos de Benção" else tab,fontSize=32.sp,lineHeight=38.sp,fontWeight=FontWeight.Medium);Spacer(Modifier.height(5.dp));Text("Pasta de Louvor",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=15.sp)}
-        FilledTonalIconButton(onClick={dark=!dark;prefs.edit().putBoolean("dark",dark).apply()}){Icon(Icons.Default.Settings,contentDescription="Alternar tema")}
+        FilledTonalIconButton(onClick={dark=!dark;prefs.edit().putBoolean("dark",dark).apply()}){ThemeGlyph(dark,MaterialTheme.colorScheme.primary)}
        }
        if(tab=="Início"){
         Card(shape=RoundedCornerShape(28.dp),colors=CardDefaults.cardColors(containerColor=navy,contentColor=Color.White),modifier=Modifier.fillMaxWidth()){
@@ -93,3 +118,23 @@ class MainActivity: ComponentActivity() {
   }
  }
 }
+
+@Composable
+fun ThemeGlyph(dark:Boolean,color:Color){
+ Canvas(Modifier.size(24.dp)){
+  val w=size.width;val h=size.height;val t=w*.075f
+  if(dark){
+   drawCircle(color,w*.22f,style=Stroke(t))
+   for(i in 0..7){val a=i*Math.PI/4;val x=kotlin.math.cos(a).toFloat();val y=kotlin.math.sin(a).toFloat();drawLine(color,Offset(w*(.5f+x*.32f),h*(.5f+y*.32f)),Offset(w*(.5f+x*.46f),h*(.5f+y*.46f)),t,cap=androidx.compose.ui.graphics.StrokeCap.Round)}
+  }else{
+   val p=Path();p.moveTo(w*.59f,h*.09f);p.cubicTo(w*.12f,h*.04f,w*.02f,h*.72f,w*.43f,h*.87f);p.cubicTo(w*.65f,h*.96f,w*.88f,h*.79f,w*.92f,h*.59f);p.cubicTo(w*.53f,h*.73f,w*.32f,h*.34f,w*.59f,h*.09f);p.close();drawPath(p,color)
+  }
+ }
+}
+fun transposeNote(note:String,shift:Int):String{
+ if(shift%12==0)return note
+ val names=listOf("C","C#","D","D#","E","F","F#","G","G#","A","A#","B")
+ val flats=mapOf("Db" to "C#","Eb" to "D#","Gb" to "F#","Ab" to "G#","Bb" to "A#","Cb" to "B","Fb" to "E","E#" to "F","B#" to "C")
+ return note.split("/").joinToString("/"){part->val m=Regex("^([A-G][#b]?)(.*)$").matchEntire(part);if(m==null)part else {val root=m.groupValues[1];val idx=names.indexOf(flats[root]?:root);if(idx<0)part else names[(idx+shift+12)%12]+m.groupValues[2]}}
+}
+fun transposeLyrics(lyrics:String,shift:Int)=Regex("\\[([^]]+)\\]").replace(lyrics){ "["+transposeNote(it.groupValues[1],shift)+"]" }
