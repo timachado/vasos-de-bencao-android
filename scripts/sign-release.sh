@@ -11,8 +11,8 @@ password_file=$4
 build_tools=$5
 aligned=$(mktemp --suffix=.apk)
 trap 'rm -f "$aligned"' EXIT
-"$build_tools/zipalign" -f -p 4 "$source_apk" "$aligned"
-java -jar "$build_tools/lib/apksigner.jar" sign --ks "$keystore" --ks-key-alias vasos --ks-pass "file:$password_file" --key-pass "file:$password_file" --out "$target_apk" "$aligned"
+"$build_tools/zipalign" -f -P 16 4 "$source_apk" "$aligned"
+java -jar "$build_tools/lib/apksigner.jar" sign --ks "$keystore" --ks-key-alias vasos --ks-pass "file:$password_file" --out "$target_apk" "$aligned"
 java -jar "$build_tools/lib/apksigner.jar" verify --verbose --print-certs "$target_apk"
-"$build_tools/zipalign" -c -p 4 "$target_apk"
+"$build_tools/zipalign" -c -P 16 4 "$target_apk"
 
