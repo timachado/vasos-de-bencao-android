@@ -43,6 +43,7 @@ data class Song(val title:String,val artist:String,val key:String,val category:S
 class MainActivity: ComponentActivity() {
  override fun onCreate(savedInstanceState:Bundle?) {
   super.onCreate(savedInstanceState)
+  val vault=SessionVault(this)
   val prefs=getSharedPreferences("vasos",MODE_PRIVATE)
   val defaults=listOf(
    Song("Barro em Tuas mãos","Exemplo fictício","G","Adoração","[G] Molda meu coração\n[C] Guia os meus passos\n[D] Em tua luz caminharei"),
@@ -62,7 +63,7 @@ class MainActivity: ComponentActivity() {
     prefs.edit().putString("songs_v1",c.songs.toString()).putString("sets_v1",c.repertories.toString()).apply()
     songs=loadSongs(prefs,defaults);sets=loadSets(prefs);revision=c.revision
    }
-   suspend fun validSession(active:CloudSession):CloudSession{if(System.currentTimeMillis()<active.expiresAt-60000)return active;val renewed=Cloud.refresh(active);session=renewed;return renewed}
+   suspend fun validSession(active:CloudSession):CloudSession{if(System.currentTimeMillis()<active.expiresAt-60000)return active;val renewed=Cloud.refresh(active);session=renewed;runCatching{vault.save(renewed.refresh)};return renewed}
    fun sync(){val active=session?:return;busy=true;scope.launch{try{acceptCatalog(Cloud.catalog(validSession(active)));status="Catálogo atualizado"}catch(e:Exception){status=e.message?:"Falha de sincronização"}finally{busy=false}}}
    fun publish(newSongs:List<Song>,newSets:List<WorshipSet>){
     val active=session?:return
@@ -73,6 +74,12 @@ class MainActivity: ComponentActivity() {
      val b=org.json.JSONArray();newSets.forEach{v->val e=org.json.JSONArray();v.entries.forEach{e.put(org.json.JSONArray().put(it.first).put(it.second))};b.put(org.json.JSONObject().put("id",v.id).put("title",v.title).put("date",v.date).put("entries",e))}
      acceptCatalog(Cloud.publish(validSession(active),revision,a,b));status="Alterações publicadas"
     }catch(e:Exception){status=e.message?:"Falha ao publicar"}finally{busy=false}}
+   }
+   LaunchedEffect(Unit){
+    val token=vault.load()
+    if(token!=null){busy=true;try{
+     val active=Cloud.refresh(CloudSession("",token,"",0L));runCatching{vault.save(active.refresh)};session=active;acceptCatalog(Cloud.catalog(active));status="Catálogo atualizado"
+    }catch(e:Exception){status="Modo offline • entre novamente se necessário"}finally{busy=false}}
    }
    LaunchedEffect(session!=null){
     while(session!=null){delay(60000);if(!busy&&session!=null)sync()}
@@ -121,7 +128,7 @@ class MainActivity: ComponentActivity() {
       }
      }
     }else{
-    if(loginDialog) CloudLogin(busy,onDismiss={if(!busy)loginDialog=false},onLogin={email,password->busy=true;scope.launch{try{val active=Cloud.login(email,password);val c=Cloud.catalog(active);acceptCatalog(c);session=active;status="Catálogo atualizado";loginDialog=false}catch(e:Exception){status=e.message?:"Falha no acesso"}finally{busy=false}}},status=status)
+    if(loginDialog) CloudLogin(busy,onDismiss={if(!busy)loginDialog=false},onLogin={email,password->busy=true;scope.launch{try{val active=Cloud.login(email,password);val c=Cloud.catalog(active);acceptCatalog(c);session=active;runCatching{vault.save(active.refresh)};status="Catálogo atualizado";loginDialog=false}catch(e:Exception){status=e.message?:"Falha no acesso"}finally{busy=false}}},status=status)
     if(setEditor&&canEdit) SetEditor(currentSet,songs,onDismiss={setEditor=false},onSave={v->saveSets(sets.filter{it.id!=v.id}+v);setEditor=false})
     if(editor&&canEdit) SongEditor(editing,onDismiss={editor=false},onSave={item->val old=editing;saveSongs(songs.filter{it.title!=old?.title}+item);if(old!=null&&old.title in favorites){favorites=favorites-old.title+item.title;prefs.edit().putStringSet("favorites",favorites).apply()};selected=if(old!=null)item else null;editor=false},existing=songs.map{it.title})
     deleting?.let{item->AlertDialog(onDismissRequest={deleting=null},title={Text("Excluir música?")},text={Text(item.title)},confirmButton={TextButton(onClick={saveSongs(songs.filter{it.title!=item.title});favorites=favorites-item.title;prefs.edit().putStringSet("favorites",favorites).apply();selected=null;deleting=null}){Text("Excluir")}},dismissButton={TextButton(onClick={deleting=null}){Text("Cancelar")}})}
@@ -159,7 +166,7 @@ class MainActivity: ComponentActivity() {
         Text(status,style=MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
          if(session==null) Button(enabled=!busy,onClick={loginDialog=true}){Text("Entrar")}
-         else {TextButton(enabled=!busy,onClick={sync()}){Text("Atualizar")};TextButton(enabled=!busy,onClick={session=null;revision=-1;status="Modo offline"}){Text("Sair")};Text(if(session?.role=="leader")"Líder" else "Integrante")}
+         else {TextButton(enabled=!busy,onClick={sync()}){Text("Atualizar")};TextButton(enabled=!busy,onClick={vault.clear();session=null;revision=-1;status="Modo offline"}){Text("Sair")};Text(if(session?.role=="leader")"Líder" else "Integrante")}
         }
        }
        if(tab=="Músicas"&&canEdit){Button(onClick={editing=null;editor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Cadastrar música")}}
