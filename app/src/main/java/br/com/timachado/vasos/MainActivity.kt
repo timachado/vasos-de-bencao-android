@@ -118,7 +118,8 @@ class MainActivity: ComponentActivity() {
    var editor by remember { mutableStateOf(false) }
    var deleting by remember { mutableStateOf<Song?>(null) }
    var deletingSet by remember { mutableStateOf<WorshipSet?>(null) }
-   val formOpen=editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog||settingsDialog
+   var restoreDraft by remember { mutableStateOf<Pair<List<Song>,List<WorshipSet>>?>(null) }
+   val formOpen=editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog||settingsDialog||restoreDraft!=null
    fun acceptCatalog(c:CloudCatalog){
     if(!prefs.getBoolean("cloud_cache_initialized",false)){prefs.edit().putString("pre_cloud_songs",prefs.getString("songs_v1",null)).putString("pre_cloud_sets",prefs.getString("sets_v1",null)).putBoolean("cloud_cache_initialized",true).commit()}
     prefs.edit().putString("songs_v1",c.songs.toString()).putString("sets_v1",c.repertories.toString()).apply()
@@ -160,7 +161,6 @@ class MainActivity: ComponentActivity() {
     }catch(e:CancellationException){throw e}catch(e:AccessRevokedException){clearGroupAccess(e.message.orEmpty());editor=false;setEditor=false;deleting=null;deletingSet=null}catch(e:CatalogConflictException){needsReload=true;formError=e.message.orEmpty();status="Catálogo alterado em outro aparelho"}catch(e:Exception){formError=e.message?:"Falha ao publicar. Tente novamente.";status="Alterações ainda não publicadas"}finally{busy=false}}
    }
    fun resetForm(){formError="";needsReload=false;draftConflict=false}
-   var restoreDraft by remember { mutableStateOf<Pair<List<Song>,List<WorshipSet>>?>(null) }
    val restorePicker=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()){uri->
     if(uri!=null&&canEdit){
      busy=true;backupStatus=""
