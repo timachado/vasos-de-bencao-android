@@ -136,23 +136,27 @@ class MainActivity: ComponentActivity() {
    var currentSet by remember { mutableStateOf<WorshipSet?>(null) }
    var editing by remember { mutableStateOf<Song?>(null) }
    var editor by remember { mutableStateOf(false) }
+   var discovery by remember { mutableStateOf(false) }
+   var newSongSeed by remember { mutableStateOf<Song?>(null) }
+   var googleInviteDialog by remember { mutableStateOf(false) }
+   var googleInvite by remember { mutableStateOf("") }
+   var pendingGoogle by remember { mutableStateOf<GoogleIdentity?>(null) }
    var deleting by remember { mutableStateOf<Song?>(null) }
    var deletingSet by remember { mutableStateOf<WorshipSet?>(null) }
    var restoreDraft by remember { mutableStateOf<Pair<List<Song>,List<WorshipSet>>?>(null) }
-   val formOpen=editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog||settingsDialog||profileDialog||metronomeDialog||restoreDraft!=null
+   val formOpen=discovery||googleInviteDialog||editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog||settingsDialog||profileDialog||metronomeDialog||restoreDraft!=null
    fun acceptCatalog(c:CloudCatalog){
     if(!prefs.getBoolean("cloud_cache_initialized",false)){prefs.edit().putString("pre_cloud_songs",prefs.getString("songs_v1",null)).putString("pre_cloud_sets",prefs.getString("sets_v1",null)).putBoolean("cloud_cache_initialized",true).commit()}
     prefs.edit().putString("songs_v1",c.songs.toString()).putString("sets_v1",c.repertories.toString()).apply()
     songs=loadSongs(prefs,defaults);sets=loadSets(prefs);revision=c.revision
    }
    suspend fun validSession(active:CloudSession):CloudSession{if(System.currentTimeMillis()<active.expiresAt-60000)return active;val renewed=Cloud.refresh(active);session=renewed;switchFavorites(renewed.userId);runCatching{vault.save(renewed.refresh)};return renewed}
-   var googleInviteDialog by remember { mutableStateOf(false) }
-   var googleInvite by remember { mutableStateOf("") }
    fun googleLogin(invite:String?=null){
     if(busy)return
     busy=true;status="Entrando com Google..."
     scope.launch{
      try{
+      val identity=if(invite!=null&&pendingGoogle!=null)pendingGoogle!! else {
       val nonceBytes=ByteArray(32).also{java.security.SecureRandom().nextBytes(it)}
       val nonce=android.util.Base64.encodeToString(nonceBytes,android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
       val hashed=java.security.MessageDigest.getInstance("SHA-256").digest(nonce.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
@@ -162,11 +166,18 @@ class MainActivity: ComponentActivity() {
       val credential=result.credential
       require(credential is androidx.credentials.CustomCredential && credential.type==com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL)
       val token=com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.createFrom(credential.data).idToken
-      val active=Cloud.loginGoogle(token,nonce,invite)
+      Cloud.googleIdentity(token,nonce).also{pendingGoogle=it}
+      }
+      val active=Cloud.finishGoogleLogin(identity,invite)
+      pendingGoogle=null;googleInviteDialog=false;googleInvite=""
       val c=Cloud.catalog(active)
       switchFavorites(active.userId);acceptCatalog(c);session=active;runCatching{vault.save(active.refresh)}
       status="Catálogo atualizado";loginDialog=false;settingsDialog=false
-     }catch(e:CancellationException){throw e}catch(e:AccessRevokedException){status="Conta Google sem acesso ao grupo. Informe seu convite.";googleInviteDialog=true}catch(e:androidx.credentials.exceptions.GetCredentialCancellationException){status="O Google não concluiu o login. Se você não cancelou, a configuração OAuth pode estar incorreta. Use o convite enquanto isso."}catch(e:Exception){status=e.message?.takeIf{it.startsWith("Convite inválido")} ?: "Não foi possível entrar com Google. Verifique a configuração ou use seu login convencional."}finally{busy=false}
+     }catch(e:CancellationException){throw e}catch(e:AccessRevokedException){status="Conta Google confirmada. Informe seu convite para acessar o grupo.";googleInviteDialog=true}catch(e:androidx.credentials.exceptions.GetCredentialCancellationException){pendingGoogle=null;status="O Google não concluiu a seleção. Se você não cancelou, confira o certificado SHA-1 no Google Cloud."}catch(e:androidx.credentials.exceptions.NoCredentialException){pendingGoogle=null;status="Nenhuma conta Google disponível. Confira sua conta e os serviços Google Play."}catch(e:Exception){
+      val invalidInvite=e.message?.startsWith("Convite inválido")==true
+      if(invalidInvite&&pendingGoogle!=null){status=e.message.orEmpty();googleInviteDialog=true}
+      else{pendingGoogle=null;status="Não foi possível entrar com Google. Confira a conexão e a configuração do aplicativo. Seu login por convite continua disponível."}
+     }finally{busy=false}
     }
    }
    fun sync(){val active=session?:return;if(busy)return;busy=true;scope.launch{try{acceptCatalog(Cloud.catalog(validSession(active)));status="Catálogo atualizado"}catch(e:CancellationException){throw e}catch(e:AccessRevokedException){clearGroupAccess(e.message.orEmpty())}catch(e:Exception){status="Sem sincronização • catálogo salvo neste aparelho"}finally{busy=false}}}
@@ -199,7 +210,7 @@ class MainActivity: ComponentActivity() {
        val restoredSongs=(0 until a.length()).map{i->
         val o=a.getJSONObject(i)
         val item=Song(o.getString("title").trim(),o.getString("artist"),o.getString("key"),o.getString("category"),o.getString("lyrics"),o.optString("youtube"),o.optString("notes"))
-        require(item.title.isNotBlank()&&item.lyrics.isNotBlank()&&keyPattern.matches(item.key)&&item.category in categories)
+        require(item.title.isNotBlank()&&hasSongContent(item.lyrics,item.youtube)&&keyPattern.matches(item.key)&&item.category in categories)
         require(item.youtube.isBlank()||android.net.Uri.parse(item.youtube).let{it.scheme=="https"&&it.host in listOf("youtube.com","www.youtube.com","youtu.be","m.youtube.com")})
         item
        }
@@ -212,7 +223,8 @@ class MainActivity: ComponentActivity() {
         require(item.id.isNotBlank()&&item.title.isNotBlank());java.time.LocalDate.parse(item.date);item
        }
        require(restoredSets.map{it.id}.distinct().size==restoredSets.size)
-       restoredSongs to restoredSets
+       val removed=restoredSongs.filter(::isLegacyDemo).map{it.title}.toSet()
+       restoredSongs.filterNot(::isLegacyDemo) to restoredSets.map{set->set.copy(entries=set.entries.filterNot{it.first in removed})}
       }
      }catch(e:CancellationException){throw e}catch(e:Exception){backupStatus="Backup inválido, incompatível ou maior que 4 MB."}finally{busy=false}}
     }
@@ -335,7 +347,7 @@ class MainActivity: ComponentActivity() {
      }
     },status=status)
     restoreDraft?.let{draft->AlertDialog(onDismissRequest={if(!busy)restoreDraft=null},title={Text("Restaurar catálogo compartilhado?")},text={Column{Text("O backup contém ${draft.first.size} músicas e ${draft.second.size} repertórios. Esta operação substituirá o catálogo de todo o grupo. Exporte uma cópia atual antes de continuar.");if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error)}},confirmButton={TextButton(enabled=canEdit&&!needsReload&&!draftConflict,onClick={publish(draft.first,draft.second){restoreDraft=null;backupStatus="Backup restaurado com sucesso."}}){Text(if(busy)"Restaurando..." else "Restaurar")}},dismissButton={TextButton(enabled=!busy,onClick={restoreDraft=null;resetForm()}){Text("Cancelar")}})}
-    if(googleInviteDialog) AlertDialog(onDismissRequest={googleInviteDialog=false;googleInvite=""},title={Text("Ativar convite com Google")},text={OutlinedTextField(googleInvite,{googleInvite=it},label={Text("Código do convite")},singleLine=true)},confirmButton={TextButton(enabled=!busy&&googleInvite.isNotBlank(),onClick={val code=googleInvite;googleInvite="";googleInviteDialog=false;googleLogin(code)}){Text("Continuar com Google")}},dismissButton={TextButton(onClick={googleInviteDialog=false;googleInvite=""}){Text("Cancelar")}})
+    if(googleInviteDialog) AlertDialog(onDismissRequest={if(!busy){googleInviteDialog=false;googleInvite="";pendingGoogle=null}},title={Text("Ativar convite com Google")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){Text(status);OutlinedTextField(googleInvite,{googleInvite=it},label={Text("Código do convite")},singleLine=true,enabled=!busy)}},confirmButton={TextButton(enabled=!busy&&validInvite(googleInvite),onClick={googleLogin(googleInvite.trim())}){Text(if(busy)"Verificando..." else "Ativar acesso")}},dismissButton={TextButton(enabled=!busy,onClick={googleInviteDialog=false;googleInvite="";pendingGoogle=null}){Text("Cancelar")}})
     if(metronomeDialog) MetronomeDialog{metronomeDialog=false}
     if(profileDialog) session?.let{active->LocalProfileDialog(active.userId){profileDialog=false}}
     if(settingsDialog) AlertDialog(onDismissRequest={settingsDialog=false},title={Text("Perfil e configurações")},text={Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -360,16 +372,22 @@ class MainActivity: ComponentActivity() {
      onDismiss={accessDialog=false}
     )
     if(setEditor&&leader) SetEditor(currentSet,songs,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,onDismiss={if(!busy){setEditor=false;formError=""}},onSave={v->publish(songs,sets.filter{it.id!=v.id}+v){runCatching{MeetingReminder.reconcile(backupContext,sets.filter{it.id!=v.id}+v)};setEditor=false}})
-    if(editor&&leader) SongEditor(editing,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,onDismiss={if(!busy){editor=false;formError=""}},onSave={item->
+    if(discovery) OnlineMusicDialog(search,canEdit,songs.map{it.title},onDismiss={discovery=false},onAdd={item->
+     if(canEdit){resetForm();editing=null;newSongSeed=Song(item.title,item.artist,"","Adoração","");discovery=false;editor=true}
+    },onListen={query->
+     val uri=android.net.Uri.parse("https://www.youtube.com/results?search_query="+android.net.Uri.encode(query))
+     runCatching{startActivity(Intent(Intent.ACTION_VIEW,uri))}.onFailure{status="Não foi possível abrir o YouTube."}
+    },onManual={if(canEdit){resetForm();editing=null;newSongSeed=null;discovery=false;editor=true}})
+    if(editor&&leader) SongEditor(editing,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,onDismiss={if(!busy){editor=false;newSongSeed=null;formError=""}},onSave={item->
      val old=editing
      val updatedSets=if(old!=null&&old.title!=item.title)updateSetReferences(sets,old.title,item.title) else sets
      publish(songs.filter{it.title!=old?.title}+item,updatedSets){
       if(old!=null&&old.title in favorites){favorites=favorites-old.title+item.title;prefs.edit().putStringSet("favorites",favorites).apply()}
       selected=if(old!=null)item else null
       if(old!=null){openedSet=null;entryIndex=-1}
-      editor=false
+      editor=false;newSongSeed=null
      }
-    },existing=songs.map{it.title})
+    },existing=songs.map{it.title},seed=newSongSeed)
     deleting?.let{item->
      val occurrences=sets.sumOf{set->set.entries.count{it.first==item.title}}
      AlertDialog(onDismissRequest={if(!busy)deleting=null},title={Text("Excluir música?")},text={Column{Text(item.title);if(occurrences>0)Text("Ela também será removida de "+occurrences+" posições nos repertórios.");if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error);if(needsReload)TextButton(enabled=!busy,onClick={reloadDraft()}){Text("Atualizar catálogo")}}},confirmButton={TextButton(enabled=canEdit&&!needsReload&&!draftConflict,onClick={
@@ -426,7 +444,7 @@ class MainActivity: ComponentActivity() {
        }
        SongText(song,shift,chords,font)
        if(!stage) Button(onClick={favorites=if(song.title in favorites) favorites-song.title else favorites+song.title;prefs.edit().putStringSet("favorites",favorites).apply()}){Text(if(song.title in favorites)"Remover favorito" else "Favoritar")}
-       if(!stage) OutlinedButton(onClick={startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,song.title+" — Tom "+transposeNote(song.key,shift)+"\n"+transposeLyrics(song.lyrics,shift))},"Compartilhar"))}){Text("Compartilhar")}
+       if(!stage) OutlinedButton(onClick={startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,listOf(song.title+" — Tom "+transposeNote(song.key,shift),transposeLyrics(song.lyrics,shift),song.youtube).filter{it.isNotBlank()}.joinToString("\n"))},"Compartilhar"))}){Text("Compartilhar")}
       } else {
        Row(Modifier.fillMaxWidth().padding(top=12.dp),verticalAlignment=Alignment.CenterVertically){
         Column(Modifier.weight(1f).padding(top=32.dp,bottom=22.dp)){Text(if(tab=="Início") "Vasos de Bênção" else tab,fontSize=32.sp,lineHeight=38.sp,fontWeight=FontWeight.Medium);Spacer(Modifier.height(5.dp));Text("Pasta de Louvor",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=15.sp)}
@@ -447,14 +465,11 @@ class MainActivity: ComponentActivity() {
         }
        }
        if(tab=="Músicas"){
-        if(canEdit) Button(onClick={resetForm();editing=null;editor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Cadastrar ou importar louvor")}
-        OutlinedButton(onClick={
-         val query=(search.trim().ifBlank{"louvores evangélicos"})+" letra cifra"
-         val uri=android.net.Uri.parse("https://www.google.com/search?q="+android.net.Uri.encode(query))
-         runCatching{startActivity(Intent(Intent.ACTION_VIEW,uri))}.onFailure{status="Não foi possível abrir o navegador."}
-        },modifier=Modifier.fillMaxWidth()){Text("Pesquisar louvores na internet")}
-        if(songs.isEmpty()) Text(if(canEdit)"Sua biblioteca está vazia. Pesquise um louvor e cadastre a letra autorizada ou importe um TXT/PDF." else "A biblioteca do grupo ainda está vazia. Entre com seu convite para sincronizar os louvores cadastrados pelo líder.",color=MaterialTheme.colorScheme.onSurfaceVariant)
+        if(canEdit) Button(onClick={resetForm();editing=null;newSongSeed=null;editor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Cadastrar ou importar louvor")}
+        FilledTonalButton(onClick={discovery=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Search,contentDescription=null);Text("  Buscar louvores online")}
+        if(songs.isEmpty()) Text(if(canEdit)"Seu catálogo está vazio. Busque por título ou cantor, adicione um resultado e importe a letra de um TXT ou PDF." else "O catálogo contém os louvores cadastrados pelo líder. Busque novas músicas online ou entre com seu convite para sincronizar.",color=MaterialTheme.colorScheme.onSurfaceVariant)
        }
+       if(tab=="Início") FilledTonalButton(onClick={discovery=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Search,contentDescription=null);Text("  Encontrar louvores online")}
        if(tab=="Início"&&search.isBlank()){
         BrandLogo(dark,Modifier.fillMaxWidth().height(180.dp))
         Card(shape=RoundedCornerShape(28.dp),colors=CardDefaults.cardColors(containerColor=navy,contentColor=Color.White),modifier=Modifier.fillMaxWidth()){
@@ -556,21 +571,22 @@ fun loadSongs(prefs:android.content.SharedPreferences,defaults:List<Song>):List<
  val raw=prefs.getString("songs_v1",null)?:return defaults
  val a=org.json.JSONArray(raw)
  (0 until a.length()).map{val o=a.getJSONObject(it);Song(o.getString("title"),o.getString("artist"),o.getString("key"),o.getString("category"),o.getString("lyrics"),o.optString("youtube"),o.optString("notes"))}
-}.getOrDefault(defaults)
+}.getOrDefault(defaults).filterNot(::isLegacyDemo)
 fun storeSongs(prefs:android.content.SharedPreferences,songs:List<Song>){
  val a=org.json.JSONArray()
  songs.forEach{a.put(org.json.JSONObject().put("title",it.title).put("artist",it.artist).put("key",it.key).put("category",it.category).put("lyrics",it.lyrics).put("youtube",it.youtube).put("notes",it.notes))}
  prefs.edit().putString("songs_v1",a.toString()).apply()
 }
 @Composable
-fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(()->Unit)?,onDismiss:()->Unit,onSave:(Song)->Unit,existing:List<String>){
- var title by rememberSaveable { mutableStateOf(song?.title.orEmpty()) }
- var artist by rememberSaveable { mutableStateOf(song?.artist.orEmpty()) }
- var key by rememberSaveable { mutableStateOf(song?.key?:"C") }
- var category by rememberSaveable { mutableStateOf(song?.category?:"Adoração") }
- var lyrics by rememberSaveable { mutableStateOf(song?.lyrics.orEmpty()) }
- var youtube by rememberSaveable { mutableStateOf(song?.youtube.orEmpty()) }
- var notes by rememberSaveable { mutableStateOf(song?.notes.orEmpty()) }
+fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(()->Unit)?,onDismiss:()->Unit,onSave:(Song)->Unit,existing:List<String>,seed:Song?=null){
+ val initial=song?:seed
+ var title by rememberSaveable { mutableStateOf(initial?.title.orEmpty()) }
+ var artist by rememberSaveable { mutableStateOf(initial?.artist.orEmpty()) }
+ var key by rememberSaveable { mutableStateOf(initial?.key?:"") }
+ var category by rememberSaveable { mutableStateOf(initial?.category?:"Adoração") }
+ var lyrics by rememberSaveable { mutableStateOf(initial?.lyrics.orEmpty()) }
+ var youtube by rememberSaveable { mutableStateOf(initial?.youtube.orEmpty()) }
+ var notes by rememberSaveable { mutableStateOf(initial?.notes.orEmpty()) }
  val importContext=LocalContext.current
  val importScope=rememberCoroutineScope()
  var importing by remember { mutableStateOf(false) }
@@ -607,7 +623,7 @@ fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(
  }
  importedText?.let{value->AlertDialog(onDismissRequest={importedText=null},title={Text("Substituir a letra atual?")},text={Text("O texto importado substituirá a letra neste formulário. Nada será publicado até você salvar.")},confirmButton={TextButton(onClick={lyrics=value;importedText=null}){Text("Substituir")}},dismissButton={TextButton(onClick={importedText=null}){Text("Cancelar")}})}
 
- val valid=!busy&&!importing&&importedText==null&&allowSave&&title.isNotBlank()&&lyrics.isNotBlank()&&existing.none{it.equals(title.trim(),true)&&it!=song?.title}&&Regex("^[A-G][#b]?m?$").matches(key.trim())&&(youtube.isBlank()||runCatching{val u=android.net.Uri.parse(youtube);u.scheme=="https"&&u.host in listOf("youtube.com","www.youtube.com","youtu.be","m.youtube.com")}.getOrDefault(false))
+ val valid=!busy&&!importing&&importedText==null&&allowSave&&title.isNotBlank()&&hasSongContent(lyrics,youtube)&&existing.none{it.equals(title.trim(),true)&&it!=song?.title}&&Regex("^[A-G][#b]?m?$").matches(key.trim())&&(youtube.isBlank()||runCatching{val u=android.net.Uri.parse(youtube);u.scheme=="https"&&u.host in listOf("youtube.com","www.youtube.com","youtu.be","m.youtube.com")}.getOrDefault(false))
  AlertDialog(onDismissRequest=onDismiss,title={Text(if(song==null)"Nova música" else "Editar música")},text={
  Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
  if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
@@ -617,10 +633,10 @@ fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(
  OutlinedTextField(key,{key=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Tom (ex.: C, Am)")})
  Text("Categoria")
  LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){items(7){i->val c=categories[i];FilterChip(enabled=!busy,selected=category==c,onClick={category=c},label={Text(c)})}}
- Text("Use [C], [Am] ou [G/B] para inserir cifras. Cadastre letras que o grupo tenha autorização para usar.",style=MaterialTheme.typography.bodySmall)
+ Text("Use [C], [Am] ou [G/B] para inserir cifras. Você pode salvar somente com um link de vídeo oficial e adicionar a letra autorizada depois.",style=MaterialTheme.typography.bodySmall)
  OutlinedButton(enabled=!busy&&!importing,onClick={picker.launch(arrayOf("text/plain","application/pdf"))},modifier=Modifier.fillMaxWidth()){Text(if(importing)"Importando..." else "Importar letra de TXT ou PDF")}
  if(importError.isNotBlank())Text(importError,color=MaterialTheme.colorScheme.error)
- OutlinedTextField(lyrics,{lyrics=it},enabled=!busy&&!importing,modifier=Modifier.fillMaxWidth(),label={Text("Letra e cifras [C]")},minLines=4)
+ OutlinedTextField(lyrics,{lyrics=it},enabled=!busy&&!importing,modifier=Modifier.fillMaxWidth(),label={Text("Letra e cifras [C] (opcional com link)")},minLines=4)
  OutlinedTextField(youtube,{youtube=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Link HTTPS do YouTube")})
  OutlinedTextField(notes,{notes=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Anotações de ensaio")})
  }},confirmButton={TextButton(enabled=valid,onClick={onSave(Song(title.trim(),artist.trim(),key.trim(),category,lyrics,youtube.trim(),notes))}){Text(if(busy)"Salvando..." else "Salvar")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Cancelar")}})
@@ -718,6 +734,7 @@ private fun SearchBar(value:String,onChange:(String)->Unit,enabled:Boolean=true)
 
 @Composable
 private fun SongText(song:Song,shift:Int,chords:Boolean,font:Int){
+ if(song.lyrics.isBlank()){Text("Letra e cifras ainda não cadastradas.",color=MaterialTheme.colorScheme.onSurfaceVariant);return}
  val lyric=remember(song.lyrics,shift,chords){if(chords)transposeLyrics(song.lyrics,shift) else lyricsWithoutChords(song.lyrics)}
  val tint=MaterialTheme.colorScheme.primary
  val rich=remember(lyric,tint,chords){
@@ -935,3 +952,4 @@ fun UpdateCheckButton(){
  if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
  if(available)TextButton(onClick={try{context.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/timachado/vasos-de-bencao-android/releases/latest")))}catch(e:Exception){message="Não foi possível abrir a página de atualização."}}){Text("Abrir versão oficial")}
 }
+

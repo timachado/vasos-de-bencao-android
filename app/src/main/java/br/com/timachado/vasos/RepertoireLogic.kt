@@ -77,3 +77,18 @@ internal fun updateSetReferences(sets: List<WorshipSet>, oldTitle: String, repla
         })
     }
 
+
+
+// Match the exact historical demo records, not real songs with similar names.
+internal fun isLegacyDemo(song:Song):Boolean =
+ song == Song("Barro em Tuas mãos","Exemplo fictício","G","Adoração","[G] Molda meu coração\n[C] Guia os meus passos\n[D] Em tua luz caminharei") ||
+ song == Song("Janelas da manhã","Exemplo fictício","D","Celebração","[D] A manhã chegou\n[G] Renova nossa esperança\n[A] Cantaremos com alegria")
+
+
+internal fun hasSongContent(lyrics:String,video:String):Boolean = lyrics.isNotBlank() || runCatching {
+ val uri=java.net.URI(video.trim())
+ uri.scheme=="https" && uri.host in listOf("youtube.com","www.youtube.com","m.youtube.com","youtu.be") &&
+  (if(uri.host=="youtu.be") Regex("^/[A-Za-z0-9_-]{11}$").matches(uri.path.orEmpty())
+   else ((uri.path=="/watch"&&uri.rawQuery.orEmpty().split("&").any{Regex("^v=[A-Za-z0-9_-]{11}$").matches(it)}) ||
+     Regex("^/(live|shorts)/[A-Za-z0-9_-]{11}$").matches(uri.path.orEmpty())))
+}.getOrDefault(false)

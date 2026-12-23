@@ -7,6 +7,7 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 data class CloudSession(val access:String,val refresh:String,val role:String,val expiresAt:Long,val userId:String="")
+class GoogleIdentity internal constructor(internal val payload:JSONObject)
 data class CloudCatalog(val revision:Long,val songs:JSONArray,val repertories:JSONArray)
 data class GroupMember(val id:String,val login:String,val role:String)
 class CatalogConflictException: IllegalStateException("O catálogo foi alterado. Atualize para conferir antes de publicar novamente.")
@@ -35,8 +36,10 @@ object Cloud {
   val o=JSONObject(request("/auth/v1/token?grant_type=password","POST",body=JSONObject().put("email",email).put("password",password)))
   return sessionFrom(o)
  }
- suspend fun loginGoogle(idToken:String,nonce:String,invite:String?=null):CloudSession{
-  val o=JSONObject(request("/auth/v1/token?grant_type=id_token","POST",body=JSONObject().put("provider","google").put("id_token",idToken).put("nonce",nonce)))
+ suspend fun googleIdentity(idToken:String,nonce:String):GoogleIdentity =
+  GoogleIdentity(JSONObject(request("/auth/v1/token?grant_type=id_token","POST",body=JSONObject().put("provider","google").put("id_token",idToken).put("nonce",nonce))))
+ suspend fun finishGoogleLogin(identity:GoogleIdentity,invite:String?=null):CloudSession{
+  val o=identity.payload
   if(!invite.isNullOrBlank()){
    val access=o.getString("access_token")
    val roles=JSONArray(request("/rest/v1/memberships?select=role",token=access))
@@ -91,4 +94,5 @@ object Cloud {
   return request("/rest/v1/rpc/cancel_group_invites","POST",session.access,JSONObject()).trim().toInt()
  }
 }
+
 
