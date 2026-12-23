@@ -75,6 +75,19 @@ class MainActivity: ComponentActivity() {
    var repertoireFilter by rememberSaveable { mutableStateOf("Programados") }
    var favorites by remember { mutableStateOf(prefs.getStringSet("favorites",emptySet())!!.toSet()) }
    var favoriteOwner by remember { mutableStateOf(prefs.getString("favorite_owner","demo")?:"demo") }
+   fun changeFavorites(next:Set<String>){
+    val owner=favoriteOwner
+    val edit=prefs.edit()
+    if(owner!="demo"){
+     val pending=prefs.getStringSet("fav_pending_"+owner,emptySet())!!.toMutableSet()
+     for(title in (favorites-next)+(next-favorites)){
+      pending.remove("+"+title);pending.remove("-"+title)
+      pending.add((if(title in next)"+" else "-")+title)
+     }
+     edit.putStringSet("fav_pending_"+owner,pending)
+    }
+    favorites=next;edit.putStringSet("favorites",next).apply()
+   }
    fun switchFavorites(owner:String){
     if(favoriteOwner==owner)return
     prefs.edit().putStringSet("favorites_owner_"+favoriteOwner,favorites).apply()
@@ -245,6 +258,36 @@ class MainActivity: ComponentActivity() {
      val active=Cloud.refresh(CloudSession("",token,"",0L));runCatching{vault.save(active.refresh)};session=active;switchFavorites(active.userId);acceptCatalog(Cloud.catalog(active));status="Catálogo atualizado"
     }catch(e:AccessRevokedException){clearGroupAccess(e.message.orEmpty())}catch(e:Exception){status="Modo offline • entre novamente se necessário"}finally{busy=false}}
    }
+   LaunchedEffect(session?.userId){
+    while(session!=null){
+     val active=session?:break
+     val owner=active.userId
+     val key="fav_pending_"+owner
+     try{
+      if(favoriteOwner==owner&&!busy){
+       if(!prefs.getBoolean("fav_migrated_"+owner,false)){
+        val pending=prefs.getStringSet(key,emptySet())!!.toMutableSet()
+        favorites.forEach{if("-"+it !in pending)pending.add("+"+it)}
+        prefs.edit().putStringSet(key,pending).putBoolean("fav_migrated_"+owner,true).apply()
+       }
+       val pending=prefs.getStringSet(key,emptySet())!!.toSet()
+       for(op in pending){
+        if(session?.userId!=owner)break
+        Cloud.favorite(active,op.drop(1),op.startsWith("+"))
+        val current=prefs.getStringSet(key,emptySet())!!.toMutableSet()
+        current.remove(op);prefs.edit().putStringSet(key,current).apply()
+       }
+       val remote=Cloud.favorites(active)
+       if(session?.userId==owner&&favoriteOwner==owner){
+        val remaining=prefs.getStringSet(key,emptySet())!!.toSet()
+        favorites=(remote+remaining.filter{it.startsWith("+")}.map{it.drop(1)})-remaining.filter{it.startsWith("-")}.map{it.drop(1)}.toSet()
+        prefs.edit().putStringSet("favorites",favorites).apply()
+       }
+      }
+     }catch(e:CancellationException){throw e}catch(e:Exception){}
+     delay(15000)
+    }
+   }
    val systemDark=isSystemInDarkTheme()
    var dark by remember { mutableStateOf(prefs.getBoolean("dark",systemDark)) }
    var category by rememberSaveable { mutableStateOf("Todas") }
@@ -376,7 +419,7 @@ class MainActivity: ComponentActivity() {
      val old=editing
      val updatedSets=if(old!=null&&old.title!=item.title)updateSetReferences(sets,old.title,item.title) else sets
      publish(songs.filter{it.title!=old?.title}+item,updatedSets){
-      if(old!=null&&old.title in favorites){favorites=favorites-old.title+item.title;prefs.edit().putStringSet("favorites",favorites).apply()}
+      if(old!=null&&old.title in favorites){changeFavorites(favorites-old.title+item.title)}
       selected=if(old!=null)item else null
       if(old!=null){openedSet=null;entryIndex=-1}
       editor=false;newSongSeed=null
@@ -386,7 +429,7 @@ class MainActivity: ComponentActivity() {
      val occurrences=sets.sumOf{set->set.entries.count{it.first==item.title}}
      AlertDialog(onDismissRequest={if(!busy)deleting=null},title={Text("Excluir música?")},text={Column{Text(item.title);if(occurrences>0)Text("Ela também será removida de "+occurrences+" posições nos repertórios.");if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error);if(needsReload)TextButton(enabled=!busy,onClick={reloadDraft()}){Text("Atualizar catálogo")}}},confirmButton={TextButton(enabled=canEdit&&!needsReload&&!draftConflict,onClick={
       publish(songs.filter{it.title!=item.title},updateSetReferences(sets,item.title,null)){
-       favorites=favorites-item.title;prefs.edit().putStringSet("favorites",favorites).apply();selected=null;deleting=null
+       changeFavorites(favorites-item.title);selected=null;deleting=null
       }
      }){Text(if(busy)"Excluindo..." else "Excluir")}},dismissButton={TextButton(enabled=!busy,onClick={deleting=null}){Text("Cancelar")}})
     }
@@ -437,7 +480,7 @@ class MainActivity: ComponentActivity() {
         OutlinedButton(onClick={font=(font-2).coerceAtLeast(16)}){Text("A-")}
        }
        SongText(song,shift,chords,font)
-       if(!stage) Button(onClick={favorites=if(song.title in favorites) favorites-song.title else favorites+song.title;prefs.edit().putStringSet("favorites",favorites).apply()}){Text(if(song.title in favorites)"Remover favorito" else "Favoritar")}
+       if(!stage) Button(onClick={changeFavorites(if(song.title in favorites) favorites-song.title else favorites+song.title)}){Text(if(song.title in favorites)"Remover favorito" else "Favoritar")}
        if(!stage) OutlinedButton(onClick={startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,listOf(song.title+" — Tom "+transposeNote(song.key,shift),transposeLyrics(song.lyrics,shift),song.youtube).filter{it.isNotBlank()}.joinToString("\n"))},"Compartilhar"))}){Text("Compartilhar")}
       } else {
        Row(Modifier.fillMaxWidth().padding(top=12.dp),verticalAlignment=Alignment.CenterVertically){
@@ -539,7 +582,7 @@ class MainActivity: ComponentActivity() {
         if(results.isEmpty())Text(if(tab=="Favoritas"&&search.isBlank()&&category=="Todas")"Toque no coração de uma música para adicioná-la aqui." else "Nenhuma música encontrada.",color=MaterialTheme.colorScheme.onSurfaceVariant)
         else Text("${results.size} "+if(results.size==1)"música" else "músicas",color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
         results.take(visibleCount).forEach{item->
-         Card(onClick={openSong(item)},shape=RoundedCornerShape(24.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),modifier=Modifier.fillMaxWidth()){Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceVariant){Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){Icon(Icons.Default.List,contentDescription=null,tint=MaterialTheme.colorScheme.primary)}};Column(Modifier.weight(1f)){Text(item.title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);Text(item.category+" • Tom "+item.key,color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp)};IconButton(onClick={favorites=if(item.title in favorites) favorites-item.title else favorites+item.title;prefs.edit().putStringSet("favorites",favorites).apply()}){Icon(if(item.title in favorites) Icons.Default.Favorite else Icons.Default.FavoriteBorder,contentDescription="Favoritar",tint=if(item.title in favorites) Color(0xFFC69A48) else MaterialTheme.colorScheme.onSurfaceVariant)}}}
+         Card(onClick={openSong(item)},shape=RoundedCornerShape(24.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),modifier=Modifier.fillMaxWidth()){Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceVariant){Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){Icon(Icons.Default.List,contentDescription=null,tint=MaterialTheme.colorScheme.primary)}};Column(Modifier.weight(1f)){Text(item.title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);Text(item.category+" • Tom "+item.key,color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp)};IconButton(onClick={changeFavorites(if(item.title in favorites) favorites-item.title else favorites+item.title)}){Icon(if(item.title in favorites) Icons.Default.Favorite else Icons.Default.FavoriteBorder,contentDescription="Favoritar",tint=if(item.title in favorites) Color(0xFFC69A48) else MaterialTheme.colorScheme.onSurfaceVariant)}}}
         }
         if(results.size>visibleCount) OutlinedButton(onClick={visibleCount+=60},modifier=Modifier.fillMaxWidth()){Text("Mostrar mais músicas")}
        }
