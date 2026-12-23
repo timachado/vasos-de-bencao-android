@@ -534,12 +534,14 @@ class MainActivity: ComponentActivity() {
        else {
         LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){items(8){i->val c=(listOf("Todas")+categories)[i];FilterChip(selected=category==c,onClick={category=c},label={Text(c)})}}
         Text(if(tab=="Favoritas") "Suas favoritas" else "Músicas",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-        val results=sortedSongs(songs.filter{(category=="Todas"||it.category==category)&&(tab!="Favoritas"||it.title in favorites)&&matchesSearch(it,search)})
+        val results=remember(songs,category,tab,favorites,search){sortedSongs(songs.filter{(category=="Todas"||it.category==category)&&(tab!="Favoritas"||it.title in favorites)&&matchesSearch(it,search)})}
+        var visibleCount by remember(category,tab,search){mutableStateOf(60)}
         if(results.isEmpty())Text(if(tab=="Favoritas"&&search.isBlank()&&category=="Todas")"Toque no coração de uma música para adicioná-la aqui." else "Nenhuma música encontrada.",color=MaterialTheme.colorScheme.onSurfaceVariant)
         else Text("${results.size} "+if(results.size==1)"música" else "músicas",color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
-        results.forEach{item->
+        results.take(visibleCount).forEach{item->
          Card(onClick={openSong(item)},shape=RoundedCornerShape(24.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),modifier=Modifier.fillMaxWidth()){Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceVariant){Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){Icon(Icons.Default.List,contentDescription=null,tint=MaterialTheme.colorScheme.primary)}};Column(Modifier.weight(1f)){Text(item.title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);Text(item.category+" • Tom "+item.key,color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp)};IconButton(onClick={favorites=if(item.title in favorites) favorites-item.title else favorites+item.title;prefs.edit().putStringSet("favorites",favorites).apply()}){Icon(if(item.title in favorites) Icons.Default.Favorite else Icons.Default.FavoriteBorder,contentDescription="Favoritar",tint=if(item.title in favorites) Color(0xFFC69A48) else MaterialTheme.colorScheme.onSurfaceVariant)}}}
         }
+        if(results.size>visibleCount) OutlinedButton(onClick={visibleCount+=60},modifier=Modifier.fillMaxWidth()){Text("Mostrar mais músicas")}
        }
       }
      }
@@ -633,6 +635,16 @@ fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(
  if(importError.isNotBlank())Text(importError,color=MaterialTheme.colorScheme.error)
  OutlinedTextField(lyrics,{lyrics=it},enabled=!busy&&!importing,modifier=Modifier.fillMaxWidth(),label={Text("Letra e cifras [C] (opcional com link)")},minLines=4)
  OutlinedTextField(youtube,{youtube=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Link HTTPS do YouTube")})
+ Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+  val context=LocalContext.current
+  TextButton(enabled=!busy&&title.isNotBlank(),onClick={runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://www.youtube.com/results?search_query="+android.net.Uri.encode("$title $artist louvor"))))}}){Text("Buscar no YouTube")}
+  TextButton(enabled=!busy,onClick={
+   val clipboard=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+   val candidate=clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+   val uri=android.net.Uri.parse(candidate)
+   if(uri.scheme=="https"&&uri.host in listOf("youtube.com","www.youtube.com","youtu.be","m.youtube.com"))youtube=candidate
+  }){Text("Colar link")}
+ }
  OutlinedTextField(notes,{notes=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Anotações de ensaio")})
  }},confirmButton={TextButton(enabled=valid,onClick={onSave(Song(title.trim(),artist.trim(),key.trim(),category,lyrics,youtube.trim(),notes))}){Text(if(busy)"Salvando..." else "Salvar")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Cancelar")}})
 }
