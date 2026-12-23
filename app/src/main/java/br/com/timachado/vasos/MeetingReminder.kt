@@ -6,6 +6,14 @@ import android.os.Build
 
 class MeetingReminder: BroadcastReceiver(){
  override fun onReceive(context:Context,intent:Intent){
+  if(intent.action==Intent.ACTION_BOOT_COMPLETED || intent.action==Intent.ACTION_MY_PACKAGE_REPLACED || intent.action==Intent.ACTION_TIMEZONE_CHANGED){
+   val prefs=context.getSharedPreferences("meeting_reminders",Context.MODE_PRIVATE)
+   prefs.all.forEach{(id,date)->
+    val restored=runCatching{scheduleDate(context,id,date as String)}.getOrDefault(false)
+    if(!restored)cancel(context,id)
+   }
+   return
+  }
   if(Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return
   val id=intent.data?.lastPathSegment?:return
   val prefs=context.getSharedPreferences("meeting_reminders",Context.MODE_PRIVATE)
@@ -28,13 +36,14 @@ class MeetingReminder: BroadcastReceiver(){
    val prefs=context.getSharedPreferences("meeting_reminders",Context.MODE_PRIVATE)
    prefs.all.forEach{(id,date)->val set=sets.find{it.id==id};if(set==null)cancel(context,id) else if(set.date!=date){cancel(context,id);runCatching{schedule(context,set)}}}
   }
-  fun schedule(context:Context,set:WorshipSet):Boolean{
-   val time=java.time.LocalDate.parse(set.date).atTime(8,0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+  fun schedule(context:Context,set:WorshipSet):Boolean= scheduleDate(context,set.id,set.date)
+  private fun scheduleDate(context:Context,id:String,date:String):Boolean{
+   val time=java.time.LocalDate.parse(date).atTime(8,0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
    if(time<=System.currentTimeMillis())return false
-   val intent=Intent(context,MeetingReminder::class.java).setData(android.net.Uri.parse("vasos://reminder/"+set.id))
+   val intent=Intent(context,MeetingReminder::class.java).setData(android.net.Uri.parse("vasos://reminder/"+id))
    val pending=PendingIntent.getBroadcast(context,0,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
    context.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,time,pending)
-   context.getSharedPreferences("meeting_reminders",Context.MODE_PRIVATE).edit().putString(set.id,set.date).apply()
+   context.getSharedPreferences("meeting_reminders",Context.MODE_PRIVATE).edit().putString(id,date).apply()
    return true
   }
  }
