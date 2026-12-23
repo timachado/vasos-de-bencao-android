@@ -152,11 +152,12 @@ class MainActivity: ComponentActivity() {
    var editing by remember { mutableStateOf<Song?>(null) }
    var editor by remember { mutableStateOf(false) }
    var discovery by remember { mutableStateOf(false) }
+   var bulkImport by remember { mutableStateOf(false) }
    var newSongSeed by remember { mutableStateOf<Song?>(null) }
    var deleting by remember { mutableStateOf<Song?>(null) }
    var deletingSet by remember { mutableStateOf<WorshipSet?>(null) }
    var restoreDraft by remember { mutableStateOf<Pair<List<Song>,List<WorshipSet>>?>(null) }
-   val formOpen=discovery||editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog||settingsDialog||profileDialog||metronomeDialog||restoreDraft!=null
+   val formOpen=bulkImport||discovery||editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog||settingsDialog||profileDialog||metronomeDialog||restoreDraft!=null
    fun acceptCatalog(c:CloudCatalog){
     if(!prefs.getBoolean("cloud_cache_initialized",false)){prefs.edit().putString("pre_cloud_songs",prefs.getString("songs_v1",null)).putString("pre_cloud_sets",prefs.getString("sets_v1",null)).putBoolean("cloud_cache_initialized",true).commit()}
     prefs.edit().putString("songs_v1",c.songs.toString()).putString("sets_v1",c.repertories.toString()).apply()
@@ -415,6 +416,7 @@ class MainActivity: ComponentActivity() {
      val uri=android.net.Uri.parse("https://www.youtube.com/results?search_query="+android.net.Uri.encode(query))
      runCatching{startActivity(Intent(Intent.ACTION_VIEW,uri))}.onFailure{status="Não foi possível abrir o YouTube."}
     },onManual={if(canEdit){resetForm();editing=null;newSongSeed=null;discovery=false;editor=true}})
+    if(bulkImport&&leader) BulkImportDialog(songs,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,onDismiss={if(!busy)bulkImport=false},onSave={items->publish(songs+items,sets){bulkImport=false}})
     if(editor&&leader) SongEditor(editing,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,onDismiss={if(!busy){editor=false;newSongSeed=null;formError=""}},onSave={item->
      val old=editing
      val updatedSets=if(old!=null&&old.title!=item.title)updateSetReferences(sets,old.title,item.title) else sets
@@ -503,6 +505,7 @@ class MainActivity: ComponentActivity() {
         }
        }
        if(tab=="Músicas"){
+        if(canEdit) OutlinedButton(onClick={resetForm();bulkImport=true},modifier=Modifier.fillMaxWidth()){Text("Importar arquivos ou pasta")}
         if(canEdit) Button(onClick={resetForm();editing=null;newSongSeed=null;editor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Cadastrar ou importar louvor")}
         FilledTonalButton(onClick={discovery=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Search,contentDescription=null);Text("  Buscar louvores online")}
         if(songs.isEmpty()) Text(if(canEdit)"Seu catálogo está vazio. Busque por título ou cantor, adicione um resultado e importe a letra de um TXT ou PDF." else "O catálogo contém os louvores cadastrados pelo líder. Busque novas músicas online ou entre com Google para sincronizar.",color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1131,4 +1134,73 @@ private fun YouTubeSearchDialog(query:String,onDismiss:()->Unit,onPick:(String)-
    TextButton(onClick={if(view.canGoBack())view.goBack()}){Text("Voltar na busca")}
   }
  },confirmButton={TextButton(enabled=selectedLink.isNotBlank(),onClick={onPick(selectedLink)}){Text("Usar vídeo")}},dismissButton={TextButton(onClick=onDismiss){Text("Fechar")}})
+}
+
+@Composable
+fun BulkImportDialog(existing:List<Song>,busy:Boolean,error:String,allowSave:Boolean,onReload:(()->Unit)?,onDismiss:()->Unit,onSave:(List<Song>)->Unit){
+ val context=LocalContext.current
+ val scope=rememberCoroutineScope()
+ var loading by remember{mutableStateOf(false)}
+ var items by remember{mutableStateOf(emptyList<Song>())}
+ var report by remember{mutableStateOf("")}
+ var key by remember{mutableStateOf("")}
+ var category by remember{mutableStateOf("Adoração")}
+ fun read(uris: suspend ()->List<android.net.Uri>){
+  loading=true;report=""
+  scope.launch{
+   try{
+    val result=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+     val found=uris();val output=mutableListOf<Song>();var skipped=0;var total=0
+     val titles=existing.map{it.title.trim().lowercase(java.util.Locale.ROOT)}.toMutableSet()
+     for(uri in found.take(50)){
+      kotlinx.coroutines.currentCoroutineContext().let{if(!it[kotlinx.coroutines.Job]!!.isActive)throw CancellationException()}
+      try{
+       val name=context.contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}.orEmpty()
+       val title=name.substringBeforeLast('.').trim()
+       val pdf=name.endsWith(".pdf",true)||context.contentResolver.getType(uri)=="application/pdf"
+       require(pdf||name.endsWith(".txt",true))
+       require(title.isNotBlank()&&title.length<=500&&title.lowercase(java.util.Locale.ROOT) !in titles)
+       val raw=context.contentResolver.openInputStream(uri)?.use{input->
+        val out=java.io.ByteArrayOutputStream();val buf=ByteArray(8192)
+        while(true){val n=input.read(buf);if(n<0)break;require(out.size()+n<=if(pdf)10485760 else 262144);out.write(buf,0,n)}
+        out.toByteArray()
+       }?:throw java.io.IOException()
+       val body=if(pdf){
+        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(context.applicationContext)
+        com.tom_roush.pdfbox.pdmodel.PDDocument.load(raw).use{doc->require(doc.numberOfPages in 1..100);com.tom_roush.pdfbox.text.PDFTextStripper().apply{sortByPosition=true}.getText(doc)}
+       }else Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString().removePrefix("\uFEFF")
+       require(body.isNotBlank()&&body.length<=262144&&total+body.length<=1000000)
+       total+=body.length;titles.add(title.lowercase(java.util.Locale.ROOT));output.add(Song(title,"","","Adoração",body))
+      }catch(e:CancellationException){throw e}catch(e:Exception){skipped++}
+     }
+     output.toList() to (skipped+(found.size-50).coerceAtLeast(0))
+    }
+    items=result.first;report="${items.size} arquivos prontos; ${result.second} ignorados (duplicados, inválidos ou acima do limite)."
+   }catch(e:CancellationException){throw e}catch(e:Exception){report="Não foi possível ler a seleção."}finally{loading=false}
+  }
+ }
+ val files=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()){uris->if(uris.isNotEmpty())read{uris}}
+ val folder=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()){tree->if(tree!=null)read{
+  val parent=android.provider.DocumentsContract.getTreeDocumentId(tree)
+  val children=android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree,parent)
+  val result=mutableListOf<android.net.Uri>()
+  context.contentResolver.query(children,arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE),null,null,null)?.use{cursor->
+   while(cursor.moveToNext()&&result.size<51){if(cursor.getString(1)!=android.provider.DocumentsContract.Document.MIME_TYPE_DIR)result.add(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree,cursor.getString(0)))}
+  };result
+ }}
+ val valid=items.isNotEmpty()&&Regex("^[A-G][#b]?m?$").matches(key.trim())&&items.none{item->existing.any{it.title.equals(item.title,true)}}
+ AlertDialog(onDismissRequest={if(!busy&&!loading)onDismiss()},title={Text("Importar louvores")},text={
+  Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+   Text("Selecione até 50 arquivos TXT ou PDF. Pastas: apenas arquivos do primeiro nível. PDFs digitalizados sem texto não são aceitos.")
+   OutlinedButton(enabled=!busy&&!loading,onClick={files.launch(arrayOf("text/plain","application/pdf"))},modifier=Modifier.fillMaxWidth()){Text("Selecionar arquivos")}
+   OutlinedButton(enabled=!busy&&!loading,onClick={folder.launch(null)},modifier=Modifier.fillMaxWidth()){Text("Selecionar pasta")}
+   if(loading)CircularProgressIndicator()
+   Text(report)
+   OutlinedTextField(key,{key=it},enabled=!busy,label={Text("Tom comum (confirme antes de publicar)")})
+   LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){items(7){i->val c=listOf("Adoração","Celebração","Harpa Cristã","Santa Ceia","Consagração","Evangelismo","Ocasiões Especiais")[i];FilterChip(selected=category==c,onClick={category=c},label={Text(c)},enabled=!busy)}}
+   items.forEach{song->Row(verticalAlignment=Alignment.CenterVertically){Text(song.title,Modifier.weight(1f));TextButton(enabled=!busy,onClick={items=items.filterNot{it==song}}){Text("Remover")}}}
+   if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
+   if(onReload!=null)TextButton(enabled=!busy,onClick=onReload){Text("Atualizar catálogo")}
+  }
+ },confirmButton={TextButton(enabled=valid&&!busy&&!loading&&allowSave,onClick={onSave(items.map{it.copy(key=key.trim(),category=category)})}){Text("Publicar ${items.size} louvores")}},dismissButton={TextButton(enabled=!busy&&!loading,onClick=onDismiss){Text("Cancelar")}})
 }
