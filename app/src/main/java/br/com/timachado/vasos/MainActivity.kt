@@ -445,7 +445,7 @@ class MainActivity: ComponentActivity() {
          Column(Modifier.padding(22.dp)){Text("LOUVOR E ADORAÇÃO",color=gold,fontSize=12.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(8.dp));Text("Cantemos juntos",fontSize=25.sp,fontWeight=FontWeight.Medium);Text("Seu repertório sempre à mão",color=Color(0xFFD4DEEC))}
         }
         Card(shape=RoundedCornerShape(24.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),onClick={tab="Repertórios"},modifier=Modifier.fillMaxWidth()){
-         Column(Modifier.padding(18.dp)){Text("Próximo culto",fontWeight=FontWeight.SemiBold);Text(sets.filter{it.date>=java.time.LocalDate.now().toString()}.minByOrNull{it.date}?.let{formatDate(it.date)+" • "+it.title} ?: "Nenhum repertório programado",color=MaterialTheme.colorScheme.onSurfaceVariant)}
+         Column(Modifier.padding(18.dp)){Text("Próximo encontro",fontWeight=FontWeight.SemiBold);Text(sets.filter{it.date>=java.time.LocalDate.now().toString()}.minByOrNull{it.date}?.let{formatDate(it.date)+" • "+it.title} ?: "Nenhum repertório programado",color=MaterialTheme.colorScheme.onSurfaceVariant)}
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
          FilledTonalButton(onClick={tab="Músicas";category="Todas";search=""},modifier=Modifier.weight(1f)){Text("Todas as músicas")}
@@ -453,7 +453,7 @@ class MainActivity: ComponentActivity() {
         }
        }
        if(tab=="Repertórios"){
-        if(canEdit) Button(onClick={resetForm();currentSet=null;setEditor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Novo repertório")}
+        if(canEdit) Button(onClick={resetForm();currentSet=null;setEditor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Novo culto ou ensaio")}
         val today=java.time.LocalDate.now().toString()
         val upcoming=sets.filter{it.date>=today}.sortedBy{it.date}
         val previous=sets.filter{it.date<today}.sortedByDescending{it.date}
@@ -468,7 +468,7 @@ class MainActivity: ComponentActivity() {
           Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
            Text(set.title,style=MaterialTheme.typography.titleLarge);Text(formatDate(set.date));if(set.date<today)Text("Data anterior",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
            set.entries.forEachIndexed{i,e->val item=songs.find{it.title==e.first};TextButton(enabled=item!=null,onClick={openEntry(set,i)}){Text("${i+1}. ${e.first} • Tom ${e.second}"+if(item==null)" (indisponível)" else "")}}
-           if(set.entries.isEmpty())Text("Nenhuma música neste repertório",color=MaterialTheme.colorScheme.onSurfaceVariant)
+           if(set.entries.isEmpty())Text("Louvores ainda não definidos",color=MaterialTheme.colorScheme.onSurfaceVariant)
            val firstAvailable=set.entries.indexOfFirst{e->songs.any{it.title==e.first}}
            if(firstAvailable>=0) Button(onClick={openEntry(set,firstAvailable);stage=true},modifier=Modifier.fillMaxWidth()){Text("Iniciar culto • modo palco")}
            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
@@ -616,11 +616,11 @@ fun SetEditor(initial:WorshipSet?,songs:List<Song>,busy:Boolean,error:String,all
  val context=LocalContext.current
  var songQuery by rememberSaveable { mutableStateOf("") }
  var entries by remember{mutableStateOf(initial?.entries?:emptyList())}
- AlertDialog(onDismissRequest=onDismiss,title={Text("Repertório do culto")},text={
+ AlertDialog(onDismissRequest=onDismiss,title={Text("Culto ou ensaio")},text={
  Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
  if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
  if(onReload!=null)TextButton(enabled=!busy,onClick=onReload){Text("Atualizar catálogo")}
- OutlinedTextField(title,{title=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Nome do culto")})
+ OutlinedTextField(title,{title=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Nome do culto ou ensaio")})
  OutlinedButton(enabled=!busy,onClick={
   val d=runCatching{java.time.LocalDate.parse(date)}.getOrDefault(java.time.LocalDate.now())
   android.app.DatePickerDialog(context,{_,y,m,day->date=java.time.LocalDate.of(y,m+1,day).toString()},d.year,d.monthValue-1,d.dayOfMonth).show()
@@ -630,10 +630,11 @@ fun SetEditor(initial:WorshipSet?,songs:List<Song>,busy:Boolean,error:String,all
  OutlinedTextField(e.second,{v->entries=entries.mapIndexed{j,x->if(i==j)x.first to v else x}},enabled=!busy,label={Text("Tom")})
  Row{TextButton(enabled=!busy&&i>0,onClick={if(i>0)entries=entries.toMutableList().apply{add(i-1,removeAt(i))}}){Text("Subir")};TextButton(enabled=!busy&&i<entries.lastIndex,onClick={if(i<entries.lastIndex)entries=entries.toMutableList().apply{add(i+1,removeAt(i))}}){Text("Descer")};TextButton(enabled=!busy,onClick={entries=entries.filterIndexed{j,_->i!=j}}){Text("Remover")}}
  }
- Text("Adicionar músicas",fontWeight=FontWeight.Bold)
+ Text("Adicionar músicas (opcional)",fontWeight=FontWeight.Bold)
+ Text("Você pode agendar agora e definir os louvores depois.",style=MaterialTheme.typography.bodySmall)
  SearchBar(songQuery,{songQuery=it},enabled=!busy)
  sortedSongs(songs.filter{matchesSearch(it,songQuery)}).forEach{song->TextButton(enabled=!busy,onClick={entries=entries+(song.title to song.key)}){Text("+ "+song.title)}}
- }},confirmButton={TextButton(enabled=!busy&&allowSave&&title.isNotBlank()&&entries.isNotEmpty()&&entries.all{Regex("^[A-G][#b]?m?$").matches(it.second)}&&runCatching{java.time.LocalDate.parse(date)}.isSuccess,onClick={onSave(WorshipSet(initial?.id?:java.util.UUID.randomUUID().toString(),title.trim(),date,entries))}){Text(if(busy)"Salvando..." else "Salvar")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Cancelar")}})
+ }},confirmButton={TextButton(enabled=!busy&&allowSave&&title.isNotBlank()&&entries.all{entry->songs.any{it.title==entry.first}}&&entries.all{Regex("^[A-G][#b]?m?$").matches(it.second)}&&runCatching{java.time.LocalDate.parse(date)}.isSuccess,onClick={onSave(WorshipSet(initial?.id?:java.util.UUID.randomUUID().toString(),title.trim(),date,entries))}){Text(if(busy)"Salvando..." else "Salvar")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Cancelar")}})
 }
 
 @Composable
