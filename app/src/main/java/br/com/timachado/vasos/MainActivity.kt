@@ -440,7 +440,7 @@ class MainActivity: ComponentActivity() {
         Text(status,style=MaterialTheme.typography.bodySmall)
         FilledTonalButton(onClick={settingsDialog=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Person,contentDescription=null);Text("  Perfil e configurações")}
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-         if(session==null) Column(verticalArrangement=Arrangement.spacedBy(6.dp)){Button(enabled=!busy,onClick={loginDialog=true}){Text("Entrar / Ativar convite")};OutlinedButton(enabled=!busy,onClick={googleLogin()}){Text("Entrar com Google")}}
+         if(session==null) Column(verticalArrangement=Arrangement.spacedBy(6.dp)){Button(enabled=!busy,onClick={loginDialog=true}){Text("Entrar / Ativar convite")};OutlinedButton(enabled=!busy,onClick={googleLogin()}){Text("Continuar com Google")}}
          else {TextButton(enabled=!busy,onClick={sync()}){Text("Atualizar")};TextButton(enabled=!busy,onClick={signOut()}){Text("Sair")};Text(if(session?.role=="leader")"Líder" else "Integrante")}
         }
         if(leader) FilledTonalButton(enabled=!busy,onClick={accessDialog=true},modifier=Modifier.fillMaxWidth()){
