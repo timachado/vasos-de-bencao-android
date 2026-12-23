@@ -70,6 +70,7 @@ class MainActivity: ComponentActivity() {
    var accessDialog by remember { mutableStateOf(false) }
    var settingsDialog by remember { mutableStateOf(false) }
    var profileDialog by remember { mutableStateOf(false) }
+   var profileRevision by remember { mutableStateOf(0) }
    var metronomeDialog by remember { mutableStateOf(false) }
    var repertoireFilter by rememberSaveable { mutableStateOf("Programados") }
    var favorites by remember { mutableStateOf(prefs.getStringSet("favorites",emptySet())!!.toSet()) }
@@ -339,7 +340,7 @@ class MainActivity: ComponentActivity() {
     },status=status)
     restoreDraft?.let{draft->AlertDialog(onDismissRequest={if(!busy)restoreDraft=null},title={Text("Restaurar catálogo compartilhado?")},text={Column{Text("O backup contém ${draft.first.size} músicas e ${draft.second.size} repertórios. Esta operação substituirá o catálogo de todo o grupo. Exporte uma cópia atual antes de continuar.");if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error)}},confirmButton={TextButton(enabled=canEdit&&!needsReload&&!draftConflict,onClick={publish(draft.first,draft.second){restoreDraft=null;backupStatus="Backup restaurado com sucesso."}}){Text(if(busy)"Restaurando..." else "Restaurar")}},dismissButton={TextButton(enabled=!busy,onClick={restoreDraft=null;resetForm()}){Text("Cancelar")}})}
     if(metronomeDialog) MetronomeDialog{metronomeDialog=false}
-    if(profileDialog) session?.let{active->LocalProfileDialog(active.userId,active.displayName,active.avatarUrl){profileDialog=false}}
+    if(profileDialog) session?.let{active->LocalProfileDialog(active.userId,active.displayName,active.avatarUrl){profileDialog=false;profileRevision++}}
     if(settingsDialog) AlertDialog(onDismissRequest={settingsDialog=false},title={Text("Perfil e configurações")},text={Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
      if(session!=null){
       session?.displayName?.takeIf{it.isNotBlank()}?.let{Text(it,style=MaterialTheme.typography.titleLarge)}
@@ -441,6 +442,7 @@ class MainActivity: ComponentActivity() {
       } else {
        Row(Modifier.fillMaxWidth().padding(top=12.dp),verticalAlignment=Alignment.CenterVertically){
         Column(Modifier.weight(1f).padding(top=32.dp,bottom=22.dp)){Text(if(tab=="Início") "Vasos de Bênção" else tab,fontSize=32.sp,lineHeight=38.sp,fontWeight=FontWeight.Medium);Spacer(Modifier.height(5.dp));Text("Pasta de Louvor",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=15.sp)}
+        session?.let{active->ProfileAvatar(active,profileRevision){profileDialog=true}}
         FilledTonalIconButton(onClick={dark=!dark;prefs.edit().putBoolean("dark",dark).apply()}){ThemeGlyph(dark,MaterialTheme.colorScheme.primary)}
        }
        if(tab=="Início"||tab=="Músicas"||tab=="Favoritas"){
@@ -869,6 +871,42 @@ fun MetronomeDialog(onDismiss:()->Unit){
  },confirmButton={TextButton(onClick={running=!running}){Text(if(running)"Parar" else "Iniciar")}},dismissButton={TextButton(onClick=onDismiss){Text("Fechar")}})
 }
 
+private fun downloadGoogleAvatar(url:String):android.graphics.Bitmap {
+ return run {
+      val uri=java.net.URI(url)
+      require(uri.scheme=="https"&&uri.host?.let{it=="googleusercontent.com"||it.endsWith(".googleusercontent.com")}==true&&uri.userInfo==null&&(uri.port==-1||uri.port==443))
+      val conn=uri.toURL().openConnection() as javax.net.ssl.HttpsURLConnection
+      try{
+       conn.instanceFollowRedirects=false;conn.connectTimeout=8000;conn.readTimeout=8000
+       check(conn.responseCode==200)
+       val bytes=conn.inputStream.use{input->val out=java.io.ByteArrayOutputStream();val buf=ByteArray(8192);while(true){val n=input.read(buf);if(n<0)break;require(out.size()+n<=2097152);out.write(buf,0,n)};out.toByteArray()}
+       val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
+       android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+       require(bounds.outWidth>0&&bounds.outHeight>0)
+       var sample=1
+       while(maxOf(bounds.outWidth,bounds.outHeight)/sample>512)sample*=2
+       android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,android.graphics.BitmapFactory.Options().apply{inSampleSize=sample})?:error("Foto inválida")
+      }finally{conn.disconnect()}
+ }
+}
+
+@Composable
+private fun ProfileAvatar(active:CloudSession,revision:Int,onClick:()->Unit){
+ val context=LocalContext.current
+ val prefs=context.getSharedPreferences("profiles",android.content.Context.MODE_PRIVATE)
+ val image by produceState<android.graphics.Bitmap?>(null,active.userId,active.avatarUrl,revision){
+  value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+   val file=java.io.File(context.filesDir,"profile_"+active.userId+".jpg")
+   android.graphics.BitmapFactory.decodeFile(file.absolutePath) ?: if(!prefs.getBoolean("photo_custom_"+active.userId,false)&&active.avatarUrl.isNotBlank())runCatching{downloadGoogleAvatar(active.avatarUrl)}.getOrNull() else null
+  }
+ }
+ FilledTonalIconButton(onClick=onClick){
+  val bitmap=image
+  if(bitmap!=null)Image(bitmap.asImageBitmap(),contentDescription="Meu perfil",modifier=Modifier.size(40.dp).clip(CircleShape),contentScale=androidx.compose.ui.layout.ContentScale.Crop)
+  else Text(active.displayName.trim().take(1).uppercase().ifBlank{"?"})
+ }
+}
+
 @Composable
 fun LocalProfileDialog(userId:String,googleName:String,googleAvatar:String,onDismiss:()->Unit){
  val context=LocalContext.current
@@ -896,20 +934,7 @@ fun LocalProfileDialog(userId:String,googleName:String,googleAvatar:String,onDis
    fun importGooglePhoto(){
     busy=true;scope.launch{try{
      image=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
-      val uri=java.net.URI(googleAvatar)
-      require(uri.scheme=="https"&&uri.host?.let{it=="googleusercontent.com"||it.endsWith(".googleusercontent.com")}==true&&uri.userInfo==null&&(uri.port==-1||uri.port==443))
-      val conn=uri.toURL().openConnection() as javax.net.ssl.HttpsURLConnection
-      try{
-       conn.instanceFollowRedirects=false;conn.connectTimeout=8000;conn.readTimeout=8000
-       check(conn.responseCode==200)
-       val bytes=conn.inputStream.use{input->val out=java.io.ByteArrayOutputStream();val buf=ByteArray(8192);while(true){val n=input.read(buf);if(n<0)break;require(out.size()+n<=2097152);out.write(buf,0,n)};out.toByteArray()}
-       val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
-       android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
-       require(bounds.outWidth>0&&bounds.outHeight>0)
-       var sample=1
-       while(maxOf(bounds.outWidth,bounds.outHeight)/sample>512)sample*=2
-       android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,android.graphics.BitmapFactory.Options().apply{inSampleSize=sample})?:error("Foto inválida")
-      }finally{conn.disconnect()}
+      downloadGoogleAvatar(googleAvatar)
      };changed=true;error=""
     }catch(e:CancellationException){throw e}catch(e:Exception){error="Não foi possível carregar a foto do Google."}finally{busy=false}}
    }
