@@ -70,6 +70,7 @@ class MainActivity: ComponentActivity() {
    var loginDialog by remember { mutableStateOf(false) }
    var accessDialog by remember { mutableStateOf(false) }
    var settingsDialog by remember { mutableStateOf(false) }
+   var metronomeDialog by remember { mutableStateOf(false) }
    var favorites by remember { mutableStateOf(prefs.getStringSet("favorites",emptySet())!!.toSet()) }
    var favoriteOwner by remember { mutableStateOf(prefs.getString("favorite_owner","demo")?:"demo") }
    fun switchFavorites(owner:String){
@@ -132,7 +133,7 @@ class MainActivity: ComponentActivity() {
    var deleting by remember { mutableStateOf<Song?>(null) }
    var deletingSet by remember { mutableStateOf<WorshipSet?>(null) }
    var restoreDraft by remember { mutableStateOf<Pair<List<Song>,List<WorshipSet>>?>(null) }
-   val formOpen=editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog||settingsDialog||restoreDraft!=null
+   val formOpen=editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog||settingsDialog||metronomeDialog||restoreDraft!=null
    fun acceptCatalog(c:CloudCatalog){
     if(!prefs.getBoolean("cloud_cache_initialized",false)){prefs.edit().putString("pre_cloud_songs",prefs.getString("songs_v1",null)).putString("pre_cloud_sets",prefs.getString("sets_v1",null)).putBoolean("cloud_cache_initialized",true).commit()}
     prefs.edit().putString("songs_v1",c.songs.toString()).putString("sets_v1",c.repertories.toString()).apply()
@@ -329,6 +330,7 @@ class MainActivity: ComponentActivity() {
     },status=status)
     restoreDraft?.let{draft->AlertDialog(onDismissRequest={if(!busy)restoreDraft=null},title={Text("Restaurar catálogo compartilhado?")},text={Column{Text("O backup contém ${draft.first.size} músicas e ${draft.second.size} repertórios. Esta operação substituirá o catálogo de todo o grupo. Exporte uma cópia atual antes de continuar.");if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error)}},confirmButton={TextButton(enabled=canEdit&&!needsReload&&!draftConflict,onClick={publish(draft.first,draft.second){restoreDraft=null;backupStatus="Backup restaurado com sucesso."}}){Text(if(busy)"Restaurando..." else "Restaurar")}},dismissButton={TextButton(enabled=!busy,onClick={restoreDraft=null;resetForm()}){Text("Cancelar")}})}
     if(googleInviteDialog) AlertDialog(onDismissRequest={googleInviteDialog=false;googleInvite=""},title={Text("Ativar convite com Google")},text={OutlinedTextField(googleInvite,{googleInvite=it},label={Text("Código do convite")},singleLine=true)},confirmButton={TextButton(enabled=!busy&&googleInvite.isNotBlank(),onClick={val code=googleInvite;googleInvite="";googleInviteDialog=false;googleLogin(code)}){Text("Continuar com Google")}},dismissButton={TextButton(onClick={googleInviteDialog=false;googleInvite=""}){Text("Cancelar")}})
+    if(metronomeDialog) MetronomeDialog{metronomeDialog=false}
     if(settingsDialog) AlertDialog(onDismissRequest={settingsDialog=false},title={Text("Perfil e configurações")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
      Text(if(session==null)"Visitante • modo offline" else if(session?.role=="leader")"Perfil: líder" else "Perfil: integrante")
      Text(status,style=MaterialTheme.typography.bodySmall)
@@ -338,6 +340,7 @@ class MainActivity: ComponentActivity() {
      Slider(value=font.toFloat(),onValueChange={font=it.toInt()},valueRange=16f..42f,steps=25)
      Text("Velocidade do modo palco")
      Slider(value=speed,onValueChange={speed=it},valueRange=12f..96f)
+     OutlinedButton(onClick={settingsDialog=false;metronomeDialog=true}){Text("Metrônomo de ensaio")}
      if(session==null) TextButton(enabled=!busy,onClick={settingsDialog=false;loginDialog=true}){Text("Entrar / Ativar convite")}
      else TextButton(enabled=!busy,onClick={settingsDialog=false;signOut()}){Text("Sair da conta")}
      if(leader){OutlinedButton(enabled=!busy,onClick={backupPicker.launch("Vasos-backup-"+java.time.LocalDate.now()+".json")}){Text("Exportar backup do catálogo")};OutlinedButton(enabled=canEdit,onClick={resetForm();restorePicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}){Text("Restaurar backup")};if(backupStatus.isNotBlank())Text(backupStatus,style=MaterialTheme.typography.bodySmall)}
@@ -778,4 +781,38 @@ fun writeRepertoirePdf(set:WorshipSet,output:java.io.OutputStream){
   }
   doc.writeTo(output)
  }finally{doc.close()}
+}
+
+@Composable
+fun MetronomeDialog(onDismiss:()->Unit){
+ var bpm by rememberSaveable{mutableStateOf(96)}
+ var running by remember{mutableStateOf(false)}
+ var beat by remember{mutableStateOf(0)}
+ val tone=remember{runCatching{android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC,65)}.getOrNull()}
+ DisposableEffect(tone){onDispose{tone?.release()}}
+ LaunchedEffect(running,bpm){
+  if(running){
+   var index=0
+   val interval=60000000000L/bpm
+   var next=android.os.SystemClock.elapsedRealtimeNanos()
+   while(true){
+    beat=index%4+1
+    tone?.startTone(if(beat==1)android.media.ToneGenerator.TONE_PROP_ACK else android.media.ToneGenerator.TONE_PROP_BEEP,45)
+    index++
+    next+=interval
+    val remaining=next-android.os.SystemClock.elapsedRealtimeNanos()
+    if(remaining<0)next=android.os.SystemClock.elapsedRealtimeNanos()
+    delay((remaining/1000000L).coerceAtLeast(1))
+   }
+  }else{beat=0;tone?.stopTone()}
+ }
+ AlertDialog(onDismissRequest=onDismiss,title={Text("Metrônomo de ensaio")},text={
+  Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+   Text("$bpm BPM • 4/4",style=MaterialTheme.typography.headlineSmall)
+   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){(1..4).forEach{n->Surface(color=if(beat==n)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,shape=androidx.compose.foundation.shape.CircleShape){Text(n.toString(),Modifier.padding(12.dp))}}}
+   Slider(value=bpm.toFloat(),onValueChange={bpm=it.toInt()},valueRange=40f..220f,steps=179)
+   Row{TextButton(onClick={bpm=(bpm-1).coerceAtLeast(40)}){Text("-1")};TextButton(onClick={bpm=(bpm+1).coerceAtMost(220)}){Text("+1")}}
+   if(tone==null)Text("Áudio indisponível; use o indicador visual.")
+  }
+ },confirmButton={TextButton(onClick={running=!running}){Text(if(running)"Parar" else "Iniciar")}},dismissButton={TextButton(onClick=onDismiss){Text("Fechar")}})
 }
