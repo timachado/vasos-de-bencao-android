@@ -315,11 +315,14 @@ class MainActivity: ComponentActivity() {
    var folderFilter by remember(favoriteOwner){mutableStateOf<String?>(null)}
    var foldersRevision by remember{mutableStateOf(0)}
    var foldersOpen by remember{mutableStateOf(false)}
+   var folderEditName by remember(favoriteOwner){mutableStateOf<String?>(null)}
    val folderStore=remember(favoriteOwner){getSharedPreferences("song_folders_"+favoriteOwner,MODE_PRIVATE)}
    val folders=remember(folderStore,foldersRevision){folderStore.all.keys.sorted()}
-   fun associateFolder(titles:List<String>){folderFilter?.let{n->folderStore.edit().putStringSet(n,folderStore.getStringSet(n,emptySet()).orEmpty()+titles).apply();foldersRevision++}}
+   fun associateFolder(titles:List<String>,destination:String?=folderFilter){destination?.trim()?.takeIf{it.isNotEmpty()}?.let{n->folderStore.edit().putStringSet(n,folderStore.getStringSet(n,emptySet()).orEmpty()+titles).apply();foldersRevision++}}
    fun replaceFolderTitle(old:String,new:String?){val edit=folderStore.edit();folderStore.all.keys.forEach{n->val members=folderStore.getStringSet(n,emptySet()).orEmpty();if(old in members)edit.putStringSet(n,(members-old)+listOfNotNull(new))};edit.apply();foldersRevision++}
-   val folderSongs=remember(folderStore,foldersRevision,folderFilter){folderFilter?.let{folderStore.getStringSet(it,emptySet())?.toSet().orEmpty()}}
+   val catalogTitles=remember(songs){songs.map{it.title}}
+   val folderMembership=remember(folderStore,foldersRevision,catalogTitles){folders.associateWith{resolveFolderTitles(folderStore.getStringSet(it,emptySet()).orEmpty(),catalogTitles)}}
+   val folderSongs=folderFilter?.let{folderMembership[it].orEmpty()}
    var search by rememberSaveable { mutableStateOf("") }
    var selected by remember { mutableStateOf<Song?>(null) }
    var chords by rememberSaveable { mutableStateOf(prefs.getBoolean("show_chords",true)) }
@@ -362,6 +365,7 @@ class MainActivity: ComponentActivity() {
    val favoritesScroll=rememberScrollState()
    val listScroll=when(tab){"Músicas"->musicScroll;"Repertórios"->setsScroll;"Favoritas"->favoritesScroll;else->homeScroll}
    val scroll=rememberScrollState()
+   fun openFolder(name:String?){folderFilter=name;category="Todas";search="";tab="Músicas";selected=null;scope.launch{musicScroll.scrollTo(0)}}
    val pixelsPerSecond=with(LocalDensity.current){speed.dp.toPx()}
    LaunchedEffect(auto,stage,speed,selected,entryIndex,formOpen){
     if(auto&&selected!=null&&!formOpen){
@@ -448,7 +452,16 @@ class MainActivity: ComponentActivity() {
      runCatching{startActivity(Intent(Intent.ACTION_VIEW,uri))}.onFailure{status="Não foi possível abrir o YouTube."}
     },onManual={if(canEdit){resetForm();editing=null;newSongSeed=null;discovery=false;editor=true}})
     if(incomingFiles.isNotEmpty()&&!bulkImport&&!formOpen&&!busy) AlertDialog(onDismissRequest={incomingFiles=emptyList()},title={Text("Abrir no Vasos de Bênção")},text={Text(if(leader)"Importar os arquivos selecionados para revisão?" else "Entre com uma conta de líder para importar os arquivos no catálogo.")},confirmButton={TextButton(onClick={if(leader){resetForm();bulkImport=true}else if(session==null)googleLogin() else {incomingFiles=emptyList();settingsDialog=true}}){Text(if(leader)"Importar" else if(session==null)"Entrar com Google" else "Ver conta")}},dismissButton={TextButton(onClick={incomingFiles=emptyList()}){Text("Cancelar")}})
-    if(bulkImport&&leader) BulkImportDialog(songs,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,onDismiss={if(!busy){bulkImport=false;incomingFiles=emptyList()}},onSave={items->publish(songs+items,sets){associateFolder(items.map{it.title});tab="Músicas";category="Todas";search="";bulkImport=false;incomingFiles=emptyList()}},initialFiles=incomingFiles)
+    if(bulkImport&&leader) BulkImportDialog(songs,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,
+      onDismiss={if(!busy){bulkImport=false;incomingFiles=emptyList()}},
+      onSave={items,linked,destination->
+       val finish:()->Unit={
+        associateFolder(items.map{it.title}+linked,destination)
+        bulkImport=false;incomingFiles=emptyList();openFolder(destination)
+        status="Importação concluída • ${items.size} novos, ${linked.size} já cadastrados"
+       }
+       if(items.isEmpty())finish() else publish(songs+items,sets,finish)
+      },initialFiles=incomingFiles,initialFolder=folderFilter)
     if(editor&&leader) SongEditor(editing,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,onDismiss={if(!busy){editor=false;newSongSeed=null;formError=""}},onSave={item->
      val old=editing
      val updatedSets=if(old!=null&&old.title!=item.title)updateSetReferences(sets,old.title,item.title) else sets
@@ -488,7 +501,7 @@ class MainActivity: ComponentActivity() {
       onFont={font=it.coerceIn(30,42)},onChords={chords=!chords},
       onShift={shift=Math.floorMod(shift+it,12)},onRestart={auto=false;countdown=0;scope.launch{scroll.scrollTo(0)}},
       onPrev=if(prevEntry){{stepEntry(-1)}}else null,onNext=if(nextEntry){{stepEntry(1)}}else null)}
-    }else Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={ if(selected==null) NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp,modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp).clip(RoundedCornerShape(30.dp))) { listOf("Início","Músicas","Repertórios","Favoritas").forEach { name -> NavigationBarItem(selected=tab==name,onClick={tab=name;category="Todas";search=""},icon={Icon(when(name){"Início"->Icons.Default.Home;"Músicas"->Icons.Default.List;"Repertórios"->Icons.Default.DateRange;else->Icons.Default.Favorite},contentDescription=name)},label={Text(name,fontSize=11.sp,fontWeight=if(tab==name) FontWeight.SemiBold else FontWeight.Normal)},colors=NavigationBarItemDefaults.colors(indicatorColor=MaterialTheme.colorScheme.secondaryContainer,selectedIconColor=MaterialTheme.colorScheme.primary,selectedTextColor=MaterialTheme.colorScheme.primary)) } } else Surface(tonalElevation=3.dp){Column(Modifier.navigationBarsPadding().padding(horizontal=16.dp,vertical=4.dp)){Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={toggleScroll()},modifier=Modifier.weight(1f)){Text(if(countdown>0)"Iniciando em $countdown • Cancelar" else if(auto)"Pausar rolagem" else "Iniciar rolagem")};OutlinedButton(onClick={auto=false;countdown=0;scope.launch{scroll.scrollTo(0)}}){Text("Reiniciar")}};Row(verticalAlignment=Alignment.CenterVertically){Text("Velocidade");Slider(value=speed,onValueChange={speed=it},valueRange=12f..96f,modifier=Modifier.weight(1f))}}} }) { padding ->
+    }else Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={ if(selected==null) NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp,modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp).clip(RoundedCornerShape(30.dp))) { listOf("Início","Músicas","Repertórios","Favoritas").forEach { name -> NavigationBarItem(selected=tab==name,onClick={tab=name;category="Todas";search="";if(name=="Músicas"){folderFilter=null;scope.launch{musicScroll.scrollTo(0)}}},icon={Icon(when(name){"Início"->Icons.Default.Home;"Músicas"->Icons.Default.List;"Repertórios"->Icons.Default.DateRange;else->Icons.Default.Favorite},contentDescription=name)},label={Text(name,fontSize=11.sp,fontWeight=if(tab==name) FontWeight.SemiBold else FontWeight.Normal)},colors=NavigationBarItemDefaults.colors(indicatorColor=MaterialTheme.colorScheme.secondaryContainer,selectedIconColor=MaterialTheme.colorScheme.primary,selectedTextColor=MaterialTheme.colorScheme.primary)) } } else Surface(tonalElevation=3.dp){Column(Modifier.navigationBarsPadding().padding(horizontal=16.dp,vertical=4.dp)){Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={toggleScroll()},modifier=Modifier.weight(1f)){Text(if(countdown>0)"Iniciando em $countdown • Cancelar" else if(auto)"Pausar rolagem" else "Iniciar rolagem")};OutlinedButton(onClick={auto=false;countdown=0;scope.launch{scroll.scrollTo(0)}}){Text("Reiniciar")}};Row(verticalAlignment=Alignment.CenterVertically){Text("Velocidade");Slider(value=speed,onValueChange={speed=it},valueRange=12f..96f,modifier=Modifier.weight(1f))}}} }) { padding ->
      Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(if(selected==null)listScroll else scroll),verticalArrangement=Arrangement.spacedBy(12.dp)) {
       val song=selected
       if(song!=null){
@@ -637,19 +650,40 @@ class MainActivity: ComponentActivity() {
         LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){items(8){i->val c=(listOf("Todas")+categories)[i];FilterChip(selected=category==c,onClick={category=c},label={Text(c)})}}
         Text(if(tab=="Favoritas") "Suas favoritas" else "Músicas",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
         if(tab=="Músicas"){
-         OutlinedButton(onClick={foldersOpen=true},modifier=Modifier.fillMaxWidth()){Text("Minhas pastas")}
-         LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){items(folders.size+1){i->val name=folders.getOrNull(i-1);FilterChip(selected=folderFilter==name,onClick={folderFilter=name;search="";category="Todas"},label={Text(name?:"Todas as pastas")})}}
-         if(foldersOpen) SongFoldersDialog(folderStore,songs,onChanged={foldersRevision++;folderFilter=it;search="";category="Todas"},onDismiss={foldersOpen=false})
+         if(search.isBlank()){
+           Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+            Text(folderFilter?:"Minhas pastas",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+            TextButton(onClick={folderEditName=folderFilter;foldersOpen=true}){Text(if(folderFilter==null)"Gerenciar" else "Editar")}
+           }
+           if(folderFilter==null){
+            if(folders.isEmpty())Text("Crie uma pasta ou importe uma pasta com letras do celular.",style=MaterialTheme.typography.bodySmall)
+            folders.forEach{n->
+             Card(onClick={openFolder(n)},shape=RoundedCornerShape(20.dp),modifier=Modifier.fillMaxWidth()){
+              Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+               Icon(Icons.Default.List,contentDescription=null,tint=MaterialTheme.colorScheme.primary,modifier=Modifier.size(28.dp))
+               Column(Modifier.weight(1f)){Text(n,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);Text("${folderMembership[n]?.size?:0} louvores",style=MaterialTheme.typography.bodySmall)}
+               Icon(Icons.Default.KeyboardArrowRight,contentDescription="Abrir pasta")
+              }
+             }
+            }
+            OutlinedButton(onClick={folderEditName=null;foldersOpen=true},modifier=Modifier.fillMaxWidth()){Text("+ Nova pasta")}
+            Text("Todos os louvores",style=MaterialTheme.typography.titleMedium)
+           }else{
+            TextButton(onClick={openFolder(null)}){Text("‹ Todas as pastas")}
+            if(canEdit)OutlinedButton(onClick={resetForm();bulkImport=true},modifier=Modifier.fillMaxWidth()){Text("Importar para esta pasta")}
+           }
+          }
+          if(foldersOpen) SongFoldersDialog(folderStore,songs,onChanged={foldersRevision++;openFolder(it)},onDismiss={foldersOpen=false},initialFolder=folderEditName,onOpen={foldersOpen=false;openFolder(it)})
         }
-        val results=remember(songs,category,tab,favorites,search,folderSongs,folderStore,foldersRevision){
+        val results=remember(songs,category,tab,favorites,search,folderSongs,folderMembership){
          val term=foldSearch(search)
-         val inNamedFolders=if(term.isEmpty())emptySet<String>() else folders.filter{foldSearch(it).contains(term)}.flatMap{folderStore.getStringSet(it,emptySet()).orEmpty()}.toSet()
+         val inNamedFolders=if(term.isEmpty())emptySet<String>() else folderMembership.filterKeys{foldSearch(it).contains(term)}.values.flatten().toSet()
          sortedSongs(songs.filter{(search.isNotBlank()||tab!="Músicas"||folderSongs==null||it.title in folderSongs)&&(search.isNotBlank()||category=="Todas"||it.category==category)&&(tab!="Favoritas"||it.title in favorites)&&(matchesSearch(it,search)||it.title in inNamedFolders||(term.isNotEmpty()&&foldSearch(lyricsWithoutChords(it.lyrics)).contains(term)))})
         }
         if(search.isNotBlank())Text("Busca em todas as pastas e categorias",style=MaterialTheme.typography.bodySmall)
-        else if(tab=="Músicas"&&folderFilter!=null)TextButton(onClick={folderFilter=null;category="Todas"}){Text("Pasta: $folderFilter  •  Limpar filtros")}
+        else if(tab=="Músicas"&&folderFilter!=null&&category!="Todas")TextButton(onClick={category="Todas"}){Text("Limpar filtro de categoria")}
         var visibleCount by remember(category,tab,search,folderFilter){mutableStateOf(60)}
-        if(results.isEmpty())Text(if(tab=="Favoritas"&&search.isBlank()&&category=="Todas")"Toque no coração de uma música para adicioná-la aqui." else "Nenhuma música encontrada.",color=MaterialTheme.colorScheme.onSurfaceVariant)
+        if(results.isEmpty())Text(when{tab=="Favoritas"&&search.isBlank()&&category=="Todas"->"Toque no coração de uma música para adicioná-la aqui.";tab=="Músicas"&&folderFilter!=null&&search.isBlank()&&folderSongs.isNullOrEmpty()->"Esta pasta ainda não tem louvores disponíveis. Toque em Editar para incluir hinos já cadastrados ou importe os arquivos da pasta.";else->"Nenhuma música encontrada."},color=MaterialTheme.colorScheme.onSurfaceVariant)
         else Text("${results.size} "+if(results.size==1)"música" else "músicas",color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
         results.take(visibleCount).forEach{item->
          Card(onClick={openSong(item)},shape=RoundedCornerShape(24.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),modifier=Modifier.fillMaxWidth()){Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceVariant){Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){Icon(Icons.Default.List,contentDescription=null,tint=MaterialTheme.colorScheme.primary)}};Column(Modifier.weight(1f)){Text(item.title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);Text(item.artist.ifBlank{item.category}+" • Tom "+item.key,color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp)};IconButton(onClick={changeFavorites(if(item.title in favorites) favorites-item.title else favorites+item.title)}){Icon(if(item.title in favorites) Icons.Default.Favorite else Icons.Default.FavoriteBorder,contentDescription="Favoritar",tint=if(item.title in favorites) Color(0xFFC69A48) else MaterialTheme.colorScheme.onSurfaceVariant)}}}
@@ -1240,30 +1274,42 @@ private fun YouTubeSearchDialog(query:String,onDismiss:()->Unit,onPick:(String)-
  },confirmButton={TextButton(enabled=selectedLink.isNotBlank(),onClick={onPick(selectedLink)}){Text("Usar vídeo")}},dismissButton={TextButton(onClick=onDismiss){Text("Fechar")}})
 }
 
+private data class ImportSelection(val files:List<android.net.Uri>,val folder:String?=null,val limited:Boolean=false)
+private data class ImportedLyrics(val songs:List<Song>,val linked:Set<String>,val ignored:Int,val deferred:Int,val folder:String?,val limited:Boolean)
+
 @Composable
-fun BulkImportDialog(existing:List<Song>,busy:Boolean,error:String,allowSave:Boolean,onReload:(()->Unit)?,onDismiss:()->Unit,onSave:(List<Song>)->Unit,initialFiles:List<android.net.Uri> = emptyList()){
+fun BulkImportDialog(existing:List<Song>,busy:Boolean,error:String,allowSave:Boolean,onReload:(()->Unit)?,onDismiss:()->Unit,onSave:(List<Song>,Set<String>,String?)->Unit,initialFiles:List<android.net.Uri> = emptyList(),initialFolder:String?=null){
  val context=LocalContext.current
  val scope=rememberCoroutineScope()
  var loading by remember{mutableStateOf(false)}
  var items by remember{mutableStateOf(emptyList<Song>())}
+ var linked by remember{mutableStateOf(emptySet<String>())}
  var report by remember{mutableStateOf("")}
+ var destination by remember{mutableStateOf(initialFolder.orEmpty())}
  var key by remember{mutableStateOf("")}
  var category by remember{mutableStateOf("Adoração")}
- fun read(uris: suspend ()->List<android.net.Uri>){
-  loading=true;report=""
+ fun read(source:suspend ()->ImportSelection){
+  loading=true;report="";items=emptyList();linked=emptySet()
   scope.launch{
    try{
     val result=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
-     val found=uris();val output=mutableListOf<Song>();var skipped=0;var total=0
-     val titles=existing.map{it.title.trim().lowercase(java.util.Locale.ROOT)}.toMutableSet()
-     for(uri in found.take(50)){
+     val selection=source();val output=mutableListOf<Song>();val reused=mutableSetOf<String>();var ignored=0;var deferred=0;var total=0
+     val existingTitles=existing.map{it.title}
+     val titleKeys=mutableSetOf<String>()
+     for(uri in selection.files){
       kotlinx.coroutines.currentCoroutineContext().let{if(!it[kotlinx.coroutines.Job]!!.isActive)throw CancellationException()}
       try{
        val name=context.contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}.orEmpty()
        val title=name.substringBeforeLast('.').trim()
-       val pdf=name.endsWith(".pdf",true)||context.contentResolver.getType(uri)=="application/pdf"
-       require(pdf||name.endsWith(".txt",true))
-       require(title.isNotBlank()&&title.length<=500&&title.lowercase(java.util.Locale.ROOT) !in titles)
+       val mime=context.contentResolver.getType(uri)
+       val pdf=name.endsWith(".pdf",true)||mime=="application/pdf"
+       require(pdf||name.endsWith(".txt",true)||mime=="text/plain")
+       require(title.isNotBlank()&&title.length<=500)
+       val match=findCatalogTitle(title,existingTitles)
+       if(match!=null){reused.add(match);continue}
+       val titleKey=titleIdentity(title)
+       if(titleKey in titleKeys){ignored++;continue}
+       if(output.size>=50||total>=1000000){deferred++;continue}
        val raw=context.contentResolver.openInputStream(uri)?.use{input->
         val out=java.io.ByteArrayOutputStream();val buf=ByteArray(8192)
         while(true){val n=input.read(buf);if(n<0)break;require(out.size()+n<=if(pdf)10485760 else 262144);out.write(buf,0,n)}
@@ -1272,65 +1318,94 @@ fun BulkImportDialog(existing:List<Song>,busy:Boolean,error:String,allowSave:Boo
        val body=if(pdf){
         com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(context.applicationContext)
         com.tom_roush.pdfbox.pdmodel.PDDocument.load(raw).use{doc->require(doc.numberOfPages in 1..100);com.tom_roush.pdfbox.text.PDFTextStripper().apply{sortByPosition=true}.getText(doc)}
-       }else Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString().removePrefix("\uFEFF")
-       require(body.isNotBlank()&&body.length<=262144&&total+body.length<=1000000)
-       total+=body.length;titles.add(title.lowercase(java.util.Locale.ROOT));output.add(Song(title,"","","Adoração",body))
-      }catch(e:CancellationException){throw e}catch(e:Exception){skipped++}
+       }else decodeLyricFile(raw)
+       require(body.isNotBlank()&&body.length<=262144)
+       if(total+body.length>1000000){deferred++;continue}
+       total+=body.length;titleKeys.add(titleKey);output.add(Song(title,"","","Adoração",body))
+      }catch(e:CancellationException){throw e}catch(e:Exception){ignored++}
      }
-     output.toList() to (skipped+(found.size-50).coerceAtLeast(0))
+     ImportedLyrics(output,reused,ignored,deferred,selection.folder,selection.limited)
     }
-    items=result.first;report="${items.size} arquivos prontos; ${result.second} ignorados (duplicados, inválidos ou acima do limite)."
-   }catch(e:CancellationException){throw e}catch(e:Exception){report="Não foi possível ler a seleção."}finally{loading=false}
+    items=result.songs;linked=result.linked
+    if(destination.isBlank())result.folder?.let{destination=it.take(80)}
+    report="${items.size} novos hinos • ${linked.size} já cadastrados • ${result.ignored} arquivos não lidos"
+    if(result.deferred>0)report+="\n${result.deferred} hinos restantes. Importe novamente a mesma pasta depois de salvar este lote."
+    if(result.limited)report+="\nA seleção ultrapassou o limite de leitura. Selecione uma subpasta menor para continuar."
+    if(items.isEmpty()&&linked.isEmpty())report+="\nNenhuma letra encontrada. Confira se os arquivos são TXT ou PDF com texto selecionável."
+   }catch(e:CancellationException){throw e}catch(e:Exception){report="Não foi possível ler a seleção. Selecione uma pasta ou arquivo acessível novamente."}finally{loading=false}
   }
  }
- LaunchedEffect(initialFiles){if(initialFiles.isNotEmpty())read{initialFiles}}
- val files=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()){uris->if(uris.isNotEmpty())read{uris}}
+ LaunchedEffect(initialFiles){if(initialFiles.isNotEmpty())read{ImportSelection(initialFiles.take(2000),limited=initialFiles.size>2000)}}
+ val files=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()){uris->if(uris.isNotEmpty())read{ImportSelection(uris.take(2000),limited=uris.size>2000)}}
  val folder=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()){tree->if(tree!=null)read{
   val parent=android.provider.DocumentsContract.getTreeDocumentId(tree)
-  val children=android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree,parent)
-  val result=mutableListOf<android.net.Uri>()
-  context.contentResolver.query(children,arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE),null,null,null)?.use{cursor->
-   while(cursor.moveToNext()&&result.size<51){if(cursor.getString(1)!=android.provider.DocumentsContract.Document.MIME_TYPE_DIR)result.add(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree,cursor.getString(0)))}
-  };result
+  val root=android.provider.DocumentsContract.buildDocumentUriUsingTree(tree,parent)
+  val name=context.contentResolver.query(root,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}
+     ?:parent.substringAfterLast('/').substringAfterLast(':').ifBlank{"Hinos importados"}
+  val pending=java.util.ArrayDeque<String>();pending.add(parent)
+  val visited=mutableSetOf<String>();val result=mutableListOf<android.net.Uri>()
+  var count=0;var limited=false
+  while(pending.isNotEmpty()&&count<2000&&visited.size<200){
+   val id=pending.removeFirst();if(!visited.add(id))continue
+   val children=android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree,id)
+   context.contentResolver.query(children,arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME),null,null,null)?.use{cursor->
+    while(cursor.moveToNext()){
+     if(count>=2000){limited=true;break}
+     count++
+     val doc=cursor.getString(0);val mime=cursor.getString(1);val filename=cursor.getString(2).orEmpty()
+     if(mime==android.provider.DocumentsContract.Document.MIME_TYPE_DIR){if(doc !in visited)pending.add(doc)}
+     else if(mime=="application/pdf"||mime=="text/plain"||filename.endsWith(".pdf",true)||filename.endsWith(".txt",true))result.add(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree,doc))
+    }
+   }?:throw java.io.IOException("Pasta indisponível")
+  }
+  ImportSelection(result,name,limited||pending.isNotEmpty())
  }}
- val valid=items.isNotEmpty()&&Regex("^[A-G][#b]?m?$").matches(key.trim())&&items.none{item->existing.any{it.title.equals(item.title,true)}}
- AlertDialog(onDismissRequest={if(!busy&&!loading)onDismiss()},title={Text("Importar louvores")},text={
+ val valid=(items.isNotEmpty()||linked.isNotEmpty())&&(items.isEmpty()||Regex("^[A-G][#b]?m?$").matches(key.trim()))&&items.none{item->findCatalogTitle(item.title,existing.map{it.title})!=null}&&(items.isNotEmpty()||destination.isNotBlank())
+ AlertDialog(onDismissRequest={if(!busy&&!loading)onDismiss()},title={Text("Importar letras dos hinos")},text={
   Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-   Text("Selecione até 50 arquivos TXT ou PDF. Pastas: apenas arquivos do primeiro nível. PDFs digitalizados sem texto não são aceitos.")
+   Text("Importe TXT ou PDF com texto, inclusive em subpastas. Até 50 novos hinos por lote. Hinos já cadastrados podem ser incluídos na pasta sem duplicar.")
    OutlinedButton(enabled=!busy&&!loading,onClick={files.launch(arrayOf("text/plain","application/pdf"))},modifier=Modifier.fillMaxWidth()){Text("Selecionar arquivos")}
-   OutlinedButton(enabled=!busy&&!loading,onClick={folder.launch(null)},modifier=Modifier.fillMaxWidth()){Text("Selecionar pasta")}
+   OutlinedButton(enabled=!busy&&!loading,onClick={folder.launch(null)},modifier=Modifier.fillMaxWidth()){Text("Selecionar pasta do celular")}
+   OutlinedTextField(destination,{destination=it.take(80)},enabled=!busy&&!loading,label={Text("Nome da pasta de destino")},supportingText={Text("Se deixar vazio, os novos hinos ficam em Todas as músicas.")},singleLine=true)
    if(loading)CircularProgressIndicator()
-   Text(report)
-   OutlinedTextField(key,{key=it},enabled=!busy,label={Text("Tom comum (confirme antes de publicar)")})
-   LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){items(7){i->val c=listOf("Adoração","Celebração","Harpa Cristã","Santa Ceia","Consagração","Evangelismo","Ocasiões Especiais")[i];FilterChip(selected=category==c,onClick={category=c},label={Text(c)},enabled=!busy)}}
-   items.forEach{song->Row(verticalAlignment=Alignment.CenterVertically){Text(song.title,Modifier.weight(1f));TextButton(enabled=!busy,onClick={items=items.filterNot{it==song}}){Text("Remover")}}}
+   if(report.isNotBlank())Text(report)
+   if(items.isNotEmpty()){
+    OutlinedTextField(key,{key=it},enabled=!busy,label={Text("Tom dos novos hinos")},supportingText={Text("Informe o tom para publicar. Você pode editar cada hino depois.")})
+    LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){items(7){i->val c=listOf("Adoração","Celebração","Harpa Cristã","Santa Ceia","Consagração","Evangelismo","Ocasiões Especiais")[i];FilterChip(selected=category==c,onClick={category=c},label={Text(c)},enabled=!busy)}}
+    items.forEach{song->Row(verticalAlignment=Alignment.CenterVertically){Text(song.title,Modifier.weight(1f));TextButton(enabled=!busy,onClick={items=items.filterNot{it==song}}){Text("Remover")}}}
+   }
+   if(linked.isNotEmpty())Text(if(destination.isBlank())"Informe uma pasta de destino para vincular os ${linked.size} hinos já cadastrados." else "${linked.size} hinos existentes serão vinculados à pasta, sem alterar as letras.")
    if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
    if(onReload!=null)TextButton(enabled=!busy,onClick=onReload){Text("Atualizar catálogo")}
   }
- },confirmButton={TextButton(enabled=valid&&!busy&&!loading&&allowSave,onClick={onSave(items.map{it.copy(key=key.trim(),category=category)})}){Text("Publicar ${items.size} louvores")}},dismissButton={TextButton(enabled=!busy&&!loading,onClick=onDismiss){Text("Cancelar")}})
+ },confirmButton={TextButton(enabled=valid&&!busy&&!loading&&allowSave,onClick={onSave(items.map{it.copy(key=key.trim(),category=category)},linked,destination.trim().takeIf{it.isNotEmpty()})}){Text(if(items.isEmpty())"Vincular hinos" else "Salvar ${items.size} novos hinos")}},dismissButton={TextButton(enabled=!busy&&!loading,onClick=onDismiss){Text("Cancelar")}})
 }
 
 @Composable
-fun SongFoldersDialog(store:android.content.SharedPreferences,songs:List<Song>,onChanged:(String?)->Unit,onDismiss:()->Unit){
+fun SongFoldersDialog(store:android.content.SharedPreferences,songs:List<Song>,onChanged:(String?)->Unit,onDismiss:()->Unit,initialFolder:String?=null,onOpen:(String)->Unit){
  var names by remember{mutableStateOf(store.all.keys.sorted())}
- var selected by remember{mutableStateOf<String?>(null)}
- var name by remember{mutableStateOf("")}
+ var selected by remember{mutableStateOf(initialFolder)}
+ var name by remember{mutableStateOf(initialFolder.orEmpty())}
  var search by remember{mutableStateOf("")}
- var chosen by remember{mutableStateOf(emptySet<String>())}
+ var chosen by remember{mutableStateOf(initialFolder?.let{store.getStringSet(it,emptySet()).orEmpty().toSet()}.orEmpty())}
+ var limit by remember(search,selected){mutableStateOf(100)}
  var remove by remember{mutableStateOf(false)}
  fun refresh(saved:String?=null){names=store.all.keys.sorted();onChanged(saved)}
  AlertDialog(onDismissRequest=onDismiss,title={Text("Minhas pastas")},text={
  Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
- Text("Selecione as músicas que deseja incluir. As pastas são pessoais e não alteram o catálogo compartilhado.")
- names.forEach{n->TextButton(onClick={selected=n;name=n;chosen=store.getStringSet(n,emptySet())!!.toSet();search=""}){Text(n)}}
+ Text("Abra uma pasta para ler os hinos, ou escolha Editar para organizar as músicas. As pastas são pessoais neste aparelho.")
+ names.forEach{n->Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){TextButton(onClick={onOpen(n)},modifier=Modifier.weight(1f)){Text(n+" • "+resolveFolderTitles(store.getStringSet(n,emptySet()).orEmpty(),songs.map{it.title}).size)};TextButton(onClick={selected=n;name=n;chosen=store.getStringSet(n,emptySet()).orEmpty().toSet();search=""}){Text("Editar")}}}
  TextButton(onClick={selected=null;name="";chosen=emptySet();search=""}){Text("Nova pasta")}
  OutlinedTextField(name,{name=it.take(80)},label={Text("Nome da pasta")})
  OutlinedTextField(search,{search=it},label={Text("Buscar músicas para adicionar")})
  Text("${chosen.size} selecionadas")
- songs.filter{matchesSearch(it,search)}.take(100).forEach{song->Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=song.title in chosen,onCheckedChange={checked->chosen=if(checked)chosen+song.title else chosen-song.title});Text(song.title)}}
+ val matching=sortedSongs(songs.filter{matchesSearch(it,search)})
+ val chosenResolved=resolveFolderTitles(chosen,songs.map{it.title})
+ matching.take(limit).forEach{song->Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=song.title in chosenResolved,onCheckedChange={checked->chosen=if(checked)chosen+song.title else chosen.filterNot{findCatalogTitle(it,songs.map{v->v.title})==song.title}.toSet()});Text(song.title)}}
+ if(matching.size>limit)TextButton(onClick={limit+=100}){Text("Mostrar mais hinos")}
  if(selected!=null)TextButton(onClick={remove=true}){Text("Excluir pasta")}
  }},confirmButton={TextButton(enabled=name.trim().isNotEmpty()&&(name.trim()==selected||name.trim() !in names),onClick={
- val edit=store.edit();selected?.let{if(it!=name.trim())edit.remove(it)};edit.putStringSet(name.trim(),chosen).apply();refresh(name.trim());onDismiss()
+ val edit=store.edit();selected?.let{if(it!=name.trim())edit.remove(it)};edit.putStringSet(name.trim(),chosen.map{findCatalogTitle(it,songs.map{v->v.title})?:it}.toSet()).apply();refresh(name.trim());onDismiss()
  }){Text("Salvar pasta")}},dismissButton={TextButton(onClick=onDismiss){Text("Fechar")}})
  if(remove)AlertDialog(onDismissRequest={remove=false},title={Text("Excluir pasta?")},text={Text("As músicas continuarão no catálogo.")},confirmButton={TextButton(onClick={selected?.let{store.edit().remove(it).apply()};refresh();remove=false;onDismiss()}){Text("Excluir")}},dismissButton={TextButton(onClick={remove=false}){Text("Cancelar")}})
 }

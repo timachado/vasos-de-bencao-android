@@ -20,3 +20,27 @@ internal fun pairedRows(words:String,chords:String,width:Int):List<Pair<String,S
  }
  return result
 }
+
+internal fun titleIdentity(value:String):String=java.text.Normalizer.normalize(value.trim(),java.text.Normalizer.Form.NFC).lowercase(java.util.Locale.ROOT)
+
+internal fun findCatalogTitle(title:String,titles:List<String>):String? {
+ if(title in titles)return title
+ val identity=titleIdentity(title)
+ return titles.filter{titleIdentity(it)==identity}.singleOrNull()
+}
+
+internal fun resolveFolderTitles(members:Set<String>,titles:List<String>):Set<String>{
+ val exact=titles.toHashSet()
+ val byIdentity=titles.groupBy(::titleIdentity)
+ return members.mapNotNull{if(it in exact)it else byIdentity[titleIdentity(it)]?.singleOrNull()}.toSet()
+}
+
+internal fun decodeLyricFile(raw:ByteArray):String {
+ fun byte(i:Int)=raw.getOrNull(i)?.toInt()?.and(255)
+ val decoded=when{
+  byte(0)==0xff&&byte(1)==0xfe -> raw.copyOfRange(2,raw.size).toString(Charsets.UTF_16LE)
+  byte(0)==0xfe&&byte(1)==0xff -> raw.copyOfRange(2,raw.size).toString(Charsets.UTF_16BE)
+  else->try{Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString()}catch(e:java.nio.charset.CharacterCodingException){raw.toString(java.nio.charset.Charset.forName("windows-1252"))}
+ }
+ return decoded.removePrefix("\uFEFF").replace("\r\n","\n").replace('\r','\n').also{require(it.none{c->c=='\u0000'||(c.isISOControl()&&c!='\n'&&c!='\t')})}
+}
