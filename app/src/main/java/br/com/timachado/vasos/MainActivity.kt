@@ -96,6 +96,19 @@ class MainActivity: ComponentActivity() {
    val canEdit=leader && !busy
    var backupStatus by remember { mutableStateOf("") }
    val backupContext=LocalContext.current
+   var pdfSet by remember { mutableStateOf<WorshipSet?>(null) }
+   val pdfPicker=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/pdf")){uri->
+    val draft=pdfSet;pdfSet=null
+    if(uri!=null&&draft!=null&&!busy){
+     busy=true
+     scope.launch{try{
+      kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+       backupContext.contentResolver.openOutputStream(uri,"wt")?.use{writeRepertoirePdf(draft,it)}?:throw java.io.IOException("Arquivo indisponível")
+      }
+      status="Repertório PDF salvo com sucesso."
+     }catch(e:CancellationException){throw e}catch(e:Exception){status="Não foi possível exportar o PDF."}finally{busy=false}}
+    }
+   }
    val backupPicker=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")){uri->
     if(uri!=null&&leader&&!busy){
      val payload=org.json.JSONObject().put("format","vasos-catalog").put("version",1).put("revision",revision)
@@ -450,6 +463,7 @@ class MainActivity: ComponentActivity() {
             if(canEdit) TextButton(onClick={resetForm();currentSet=set;setEditor=true}){Text("Editar")}
             if(canEdit) TextButton(onClick={resetForm();deletingSet=set}){Text("Excluir")}
             TextButton(onClick={startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,set.title+" — "+formatDate(set.date)+"\n"+set.entries.mapIndexed{i,e->"${i+1}. ${e.first} — ${e.second}"}.joinToString("\n"))},"Compartilhar repertório"))}){Text("Compartilhar")}
+            TextButton(enabled=!busy,onClick={pdfSet=set;pdfPicker.launch("Vasos-repertorio-"+set.date+".pdf")}){Text("PDF")}
            }
           }
          }
@@ -712,3 +726,41 @@ private fun StageReader(song:Song,shift:Int,chords:Boolean,font:Int,auto:Boolean
  }
 }
 
+
+fun writeRepertoirePdf(set:WorshipSet,output:java.io.OutputStream){
+ val doc=android.graphics.pdf.PdfDocument()
+ val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+ val navy=android.graphics.Color.rgb(15,35,60)
+ val gold=android.graphics.Color.rgb(171,128,43)
+ var pageNo=0
+ try{
+  val rows=set.entries.mapIndexed{i,e->"${i+1}. ${e.first}  —  Tom ${e.second}"}
+  val lines=mutableListOf<String>()
+  paint.textSize=14f
+  for(row in rows){
+   var remaining=row
+   while(remaining.isNotEmpty()){
+    val count=paint.breakText(remaining,true,495f,null).coerceAtLeast(1)
+    lines.add(remaining.take(count));remaining=remaining.drop(count)
+   }
+  }
+  for(chunk in lines.ifEmpty{listOf("Nenhum louvor")}.chunked(28)){
+   pageNo++
+   val page=doc.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(595,842,pageNo).create())
+   val c=page.canvas
+   paint.color=navy;c.drawRect(0f,0f,595f,100f,paint)
+   paint.color=gold;paint.textSize=24f;c.drawText("Vasos de Bênção",42f,48f,paint)
+   paint.color=android.graphics.Color.WHITE;paint.textSize=14f;c.drawText("Repertório de louvor",42f,75f,paint)
+   paint.color=navy;paint.textSize=16f
+   val titleCount=paint.breakText(set.title,true,510f,null)
+   c.drawText(set.title.take(titleCount),42f,132f,paint)
+   paint.textSize=13f;c.drawText(formatDate(set.date),42f,155f,paint)
+   paint.color=gold;c.drawRect(42f,170f,553f,172f,paint)
+   paint.color=navy;paint.textSize=14f
+   chunk.forEachIndexed{i,line->c.drawText(line,42f,198f+i*21f,paint)}
+   paint.textSize=10f;c.drawText("T.I. Machado  |  Página $pageNo",42f,810f,paint)
+   doc.finishPage(page)
+  }
+  doc.writeTo(output)
+ }finally{doc.close()}
+}
