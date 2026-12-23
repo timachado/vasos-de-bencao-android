@@ -464,6 +464,21 @@ class MainActivity: ComponentActivity() {
             if(canEdit) TextButton(onClick={resetForm();deletingSet=set}){Text("Excluir")}
             TextButton(onClick={startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,set.title+" — "+formatDate(set.date)+"\n"+set.entries.mapIndexed{i,e->"${i+1}. ${e.first} — ${e.second}"}.joinToString("\n"))},"Compartilhar repertório"))}){Text("Compartilhar")}
             TextButton(enabled=!busy,onClick={pdfSet=set;pdfPicker.launch("Vasos-repertorio-"+set.date+".pdf")}){Text("PDF")}
+            TextButton(onClick={
+             try{
+              val date=java.time.LocalDate.parse(set.date)
+              val start=date.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+              val end=date.plusDays(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+              val event=Intent(Intent.ACTION_INSERT,android.provider.CalendarContract.Events.CONTENT_URI).apply{
+               putExtra(android.provider.CalendarContract.Events.TITLE,set.title)
+               putExtra(android.provider.CalendarContract.EXTRA_EVENT_ALL_DAY,true)
+               putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME,start)
+               putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME,end)
+               putExtra(android.provider.CalendarContract.Events.DESCRIPTION,"Vasos de Bênção\n"+set.entries.mapIndexed{i,e->"${i+1}. ${e.first} — ${e.second}"}.joinToString("\n"))
+              }
+              startActivity(event)
+             }catch(e:Exception){status="Não foi possível abrir o calendário do celular."}
+            }){Text("Agenda")}
            }
           }
          }
