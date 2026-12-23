@@ -339,9 +339,12 @@ class MainActivity: ComponentActivity() {
     },status=status)
     restoreDraft?.let{draft->AlertDialog(onDismissRequest={if(!busy)restoreDraft=null},title={Text("Restaurar catálogo compartilhado?")},text={Column{Text("O backup contém ${draft.first.size} músicas e ${draft.second.size} repertórios. Esta operação substituirá o catálogo de todo o grupo. Exporte uma cópia atual antes de continuar.");if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error)}},confirmButton={TextButton(enabled=canEdit&&!needsReload&&!draftConflict,onClick={publish(draft.first,draft.second){restoreDraft=null;backupStatus="Backup restaurado com sucesso."}}){Text(if(busy)"Restaurando..." else "Restaurar")}},dismissButton={TextButton(enabled=!busy,onClick={restoreDraft=null;resetForm()}){Text("Cancelar")}})}
     if(metronomeDialog) MetronomeDialog{metronomeDialog=false}
-    if(profileDialog) session?.let{active->LocalProfileDialog(active.userId){profileDialog=false}}
+    if(profileDialog) session?.let{active->LocalProfileDialog(active.userId,active.displayName,active.avatarUrl){profileDialog=false}}
     if(settingsDialog) AlertDialog(onDismissRequest={settingsDialog=false},title={Text("Perfil e configurações")},text={Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-     if(session!=null) OutlinedButton(onClick={settingsDialog=false;profileDialog=true}){Text("Editar meu perfil")}
+     if(session!=null){
+      session?.displayName?.takeIf{it.isNotBlank()}?.let{Text(it,style=MaterialTheme.typography.titleLarge)}
+      OutlinedButton(onClick={settingsDialog=false;profileDialog=true}){Text("Editar meu perfil")}
+     }
      Text(if(session==null)"Visitante • modo offline" else if(session?.role=="leader")"Perfil: líder" else "Perfil: integrante")
      Text(status,style=MaterialTheme.typography.bodySmall)
      Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Tema escuro");Switch(checked=dark,onCheckedChange={dark=it;prefs.edit().putBoolean("dark",it).apply()})}
@@ -457,7 +460,7 @@ class MainActivity: ComponentActivity() {
        if(tab=="Músicas"){
         if(canEdit) Button(onClick={resetForm();editing=null;newSongSeed=null;editor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Cadastrar ou importar louvor")}
         FilledTonalButton(onClick={discovery=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Search,contentDescription=null);Text("  Buscar louvores online")}
-        if(songs.isEmpty()) Text(if(canEdit)"Seu catálogo está vazio. Busque por título ou cantor, adicione um resultado e importe a letra de um TXT ou PDF." else "O catálogo contém os louvores cadastrados pelo líder. Busque novas músicas online ou entre com seu convite para sincronizar.",color=MaterialTheme.colorScheme.onSurfaceVariant)
+        if(songs.isEmpty()) Text(if(canEdit)"Seu catálogo está vazio. Busque por título ou cantor, adicione um resultado e importe a letra de um TXT ou PDF." else "O catálogo contém os louvores cadastrados pelo líder. Busque novas músicas online ou entre com Google para sincronizar.",color=MaterialTheme.colorScheme.onSurfaceVariant)
        }
        if(tab=="Início") FilledTonalButton(onClick={discovery=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Search,contentDescription=null);Text("  Encontrar louvores online")}
        if(tab=="Início"&&search.isBlank()){
@@ -867,12 +870,12 @@ fun MetronomeDialog(onDismiss:()->Unit){
 }
 
 @Composable
-fun LocalProfileDialog(userId:String,onDismiss:()->Unit){
+fun LocalProfileDialog(userId:String,googleName:String,googleAvatar:String,onDismiss:()->Unit){
  val context=LocalContext.current
  val prefs=context.getSharedPreferences("profiles",android.content.Context.MODE_PRIVATE)
  val key="name_"+userId
  val file=java.io.File(context.filesDir,"profile_"+userId+".jpg")
- var name by rememberSaveable(userId){mutableStateOf(prefs.getString(key,"").orEmpty())}
+ var name by rememberSaveable(userId){mutableStateOf(prefs.getString(key,googleName).orEmpty())}
  var image by remember(userId){mutableStateOf(android.graphics.BitmapFactory.decodeFile(file.absolutePath))}
  var changed by remember{mutableStateOf(false)}
  var error by remember{mutableStateOf("")}
@@ -893,6 +896,26 @@ fun LocalProfileDialog(userId:String,onDismiss:()->Unit){
  AlertDialog(onDismissRequest={if(!busy)onDismiss()},title={Text("Meu perfil")},text={
   Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
    image?.let{bitmap->Image(bitmap.asImageBitmap(),contentDescription="Foto de perfil",modifier=Modifier.size(96.dp).clip(CircleShape),contentScale=androidx.compose.ui.layout.ContentScale.Crop)}
+   if(googleAvatar.isNotBlank()) OutlinedButton(enabled=!busy,onClick={
+    busy=true;scope.launch{try{
+     image=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+      val uri=java.net.URI(googleAvatar)
+      require(uri.scheme=="https"&&uri.host?.let{it=="googleusercontent.com"||it.endsWith(".googleusercontent.com")}==true&&uri.userInfo==null&&(uri.port==-1||uri.port==443))
+      val conn=uri.toURL().openConnection() as javax.net.ssl.HttpsURLConnection
+      try{
+       conn.instanceFollowRedirects=false;conn.connectTimeout=8000;conn.readTimeout=8000
+       check(conn.responseCode==200)
+       val bytes=conn.inputStream.use{input->val out=java.io.ByteArrayOutputStream();val buf=ByteArray(8192);while(true){val n=input.read(buf);if(n<0)break;require(out.size()+n<=2097152);out.write(buf,0,n)};out.toByteArray()}
+       val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
+       android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+       require(bounds.outWidth>0&&bounds.outHeight>0)
+       var sample=1
+       while(maxOf(bounds.outWidth,bounds.outHeight)/sample>512)sample*=2
+       android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,android.graphics.BitmapFactory.Options().apply{inSampleSize=sample})?:error("Foto inválida")
+      }finally{conn.disconnect()}
+     };changed=true;error=""
+    }catch(e:CancellationException){throw e}catch(e:Exception){error="Não foi possível carregar a foto do Google."}finally{busy=false}}
+   }){Text("Usar foto do Google")}
    OutlinedButton(enabled=!busy,onClick={picker.launch("image/*")}){Text("Escolher foto")}
    if(image!=null)TextButton(enabled=!busy,onClick={image=null;changed=true}){Text("Remover foto")}
    OutlinedTextField(name,{name=it.take(80)},label={Text("Seu nome")},singleLine=true,enabled=!busy)
