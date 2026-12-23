@@ -45,6 +45,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +71,7 @@ class MainActivity: ComponentActivity() {
    var loginDialog by remember { mutableStateOf(false) }
    var accessDialog by remember { mutableStateOf(false) }
    var settingsDialog by remember { mutableStateOf(false) }
+   var profileDialog by remember { mutableStateOf(false) }
    var metronomeDialog by remember { mutableStateOf(false) }
    var repertoireFilter by rememberSaveable { mutableStateOf("Programados") }
    var favorites by remember { mutableStateOf(prefs.getStringSet("favorites",emptySet())!!.toSet()) }
@@ -139,7 +141,7 @@ class MainActivity: ComponentActivity() {
    var deleting by remember { mutableStateOf<Song?>(null) }
    var deletingSet by remember { mutableStateOf<WorshipSet?>(null) }
    var restoreDraft by remember { mutableStateOf<Pair<List<Song>,List<WorshipSet>>?>(null) }
-   val formOpen=editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog||settingsDialog||metronomeDialog||restoreDraft!=null
+   val formOpen=editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog||settingsDialog||profileDialog||metronomeDialog||restoreDraft!=null
    fun acceptCatalog(c:CloudCatalog){
     if(!prefs.getBoolean("cloud_cache_initialized",false)){prefs.edit().putString("pre_cloud_songs",prefs.getString("songs_v1",null)).putString("pre_cloud_sets",prefs.getString("sets_v1",null)).putBoolean("cloud_cache_initialized",true).commit()}
     prefs.edit().putString("songs_v1",c.songs.toString()).putString("sets_v1",c.repertories.toString()).apply()
@@ -337,7 +339,9 @@ class MainActivity: ComponentActivity() {
     restoreDraft?.let{draft->AlertDialog(onDismissRequest={if(!busy)restoreDraft=null},title={Text("Restaurar catálogo compartilhado?")},text={Column{Text("O backup contém ${draft.first.size} músicas e ${draft.second.size} repertórios. Esta operação substituirá o catálogo de todo o grupo. Exporte uma cópia atual antes de continuar.");if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error)}},confirmButton={TextButton(enabled=canEdit&&!needsReload&&!draftConflict,onClick={publish(draft.first,draft.second){restoreDraft=null;backupStatus="Backup restaurado com sucesso."}}){Text(if(busy)"Restaurando..." else "Restaurar")}},dismissButton={TextButton(enabled=!busy,onClick={restoreDraft=null;resetForm()}){Text("Cancelar")}})}
     if(googleInviteDialog) AlertDialog(onDismissRequest={googleInviteDialog=false;googleInvite=""},title={Text("Ativar convite com Google")},text={OutlinedTextField(googleInvite,{googleInvite=it},label={Text("Código do convite")},singleLine=true)},confirmButton={TextButton(enabled=!busy&&googleInvite.isNotBlank(),onClick={val code=googleInvite;googleInvite="";googleInviteDialog=false;googleLogin(code)}){Text("Continuar com Google")}},dismissButton={TextButton(onClick={googleInviteDialog=false;googleInvite=""}){Text("Cancelar")}})
     if(metronomeDialog) MetronomeDialog{metronomeDialog=false}
-    if(settingsDialog) AlertDialog(onDismissRequest={settingsDialog=false},title={Text("Perfil e configurações")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+    if(profileDialog) session?.let{active->LocalProfileDialog(active.userId){profileDialog=false}}
+    if(settingsDialog) AlertDialog(onDismissRequest={settingsDialog=false},title={Text("Perfil e configurações")},text={Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+     if(session!=null) OutlinedButton(onClick={settingsDialog=false;profileDialog=true}){Text("Editar meu perfil")}
      Text(if(session==null)"Visitante • modo offline" else if(session?.role=="leader")"Perfil: líder" else "Perfil: integrante")
      Text(status,style=MaterialTheme.typography.bodySmall)
      Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Tema escuro");Switch(checked=dark,onCheckedChange={dark=it;prefs.edit().putBoolean("dark",it).apply()})}
@@ -835,4 +839,45 @@ fun MetronomeDialog(onDismiss:()->Unit){
    if(tone==null)Text("Áudio indisponível; use o indicador visual.")
   }
  },confirmButton={TextButton(onClick={running=!running}){Text(if(running)"Parar" else "Iniciar")}},dismissButton={TextButton(onClick=onDismiss){Text("Fechar")}})
+}
+
+@Composable
+fun LocalProfileDialog(userId:String,onDismiss:()->Unit){
+ val context=LocalContext.current
+ val prefs=context.getSharedPreferences("profiles",android.content.Context.MODE_PRIVATE)
+ val key="name_"+userId
+ val file=java.io.File(context.filesDir,"profile_"+userId+".jpg")
+ var name by rememberSaveable(userId){mutableStateOf(prefs.getString(key,"").orEmpty())}
+ var image by remember(userId){mutableStateOf(android.graphics.BitmapFactory.decodeFile(file.absolutePath))}
+ var changed by remember{mutableStateOf(false)}
+ var error by remember{mutableStateOf("")}
+ var busy by remember{mutableStateOf(false)}
+ val scope=rememberCoroutineScope()
+ val picker=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()){uri->
+  if(uri!=null){busy=true;scope.launch{try{
+   image=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+    val options=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
+    context.contentResolver.openInputStream(uri)?.use{android.graphics.BitmapFactory.decodeStream(it,null,options)}
+    require(options.outWidth>0&&options.outHeight>0)
+    var sample=1
+    while(maxOf(options.outWidth,options.outHeight)/sample>512)sample*=2
+    context.contentResolver.openInputStream(uri)?.use{android.graphics.BitmapFactory.decodeStream(it,null,android.graphics.BitmapFactory.Options().apply{inSampleSize=sample})}?:error("Imagem inválida")
+   };changed=true;error=""
+  }catch(e:CancellationException){throw e}catch(e:Exception){error="Não foi possível abrir a foto."}finally{busy=false}}}
+ }
+ AlertDialog(onDismissRequest={if(!busy)onDismiss()},title={Text("Meu perfil")},text={
+  Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
+   image?.let{bitmap->Image(bitmap.asImageBitmap(),contentDescription="Foto de perfil",modifier=Modifier.size(96.dp).clip(CircleShape),contentScale=androidx.compose.ui.layout.ContentScale.Crop)}
+   OutlinedButton(enabled=!busy,onClick={picker.launch("image/*")}){Text("Escolher foto")}
+   if(image!=null)TextButton(enabled=!busy,onClick={image=null;changed=true}){Text("Remover foto")}
+   OutlinedTextField(name,{name=it.take(80)},label={Text("Seu nome")},singleLine=true,enabled=!busy)
+   Text("Perfil salvo apenas neste celular.",style=MaterialTheme.typography.bodySmall)
+   if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
+  }
+ },confirmButton={TextButton(enabled=!busy,onClick={busy=true;scope.launch{try{
+  kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+   if(changed){val bitmap=image;if(bitmap==null)file.delete() else file.outputStream().use{check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,85,it))}}
+   check(prefs.edit().putString(key,name.trim()).commit())
+  };onDismiss()
+ }catch(e:CancellationException){throw e}catch(e:Exception){error="Não foi possível salvar o perfil."}finally{busy=false}}}){Text("Salvar")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Cancelar")}})
 }
