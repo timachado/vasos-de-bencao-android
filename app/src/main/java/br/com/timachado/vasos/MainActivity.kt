@@ -125,7 +125,9 @@ class MainActivity: ComponentActivity() {
     songs=loadSongs(prefs,defaults);sets=loadSets(prefs);revision=c.revision
    }
    suspend fun validSession(active:CloudSession):CloudSession{if(System.currentTimeMillis()<active.expiresAt-60000)return active;val renewed=Cloud.refresh(active);session=renewed;switchFavorites(renewed.userId);runCatching{vault.save(renewed.refresh)};return renewed}
-   fun googleLogin(){
+   var googleInviteDialog by remember { mutableStateOf(false) }
+   var googleInvite by remember { mutableStateOf("") }
+   fun googleLogin(invite:String?=null){
     if(busy)return
     busy=true;status="Entrando com Google..."
     scope.launch{
@@ -139,11 +141,11 @@ class MainActivity: ComponentActivity() {
       val credential=result.credential
       require(credential is androidx.credentials.CustomCredential && credential.type==com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL)
       val token=com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.createFrom(credential.data).idToken
-      val active=Cloud.loginGoogle(token,nonce)
+      val active=Cloud.loginGoogle(token,nonce,invite)
       val c=Cloud.catalog(active)
       switchFavorites(active.userId);acceptCatalog(c);session=active;runCatching{vault.save(active.refresh)}
       status="Catálogo atualizado";loginDialog=false;settingsDialog=false
-     }catch(e:CancellationException){throw e}catch(e:AccessRevokedException){status="Conta Google sem acesso ao grupo. Use seu convite ou login convencional."}catch(e:androidx.credentials.exceptions.GetCredentialCancellationException){status="Login Google cancelado."}catch(e:Exception){status="Não foi possível entrar com Google. Verifique a configuração ou use seu login convencional."}finally{busy=false}
+     }catch(e:CancellationException){throw e}catch(e:AccessRevokedException){status="Conta Google sem acesso ao grupo. Informe seu convite.";googleInviteDialog=true}catch(e:androidx.credentials.exceptions.GetCredentialCancellationException){status="Login Google cancelado."}catch(e:Exception){status=e.message?.takeIf{it.startsWith("Convite inválido")} ?: "Não foi possível entrar com Google. Verifique a configuração ou use seu login convencional."}finally{busy=false}
     }
    }
    fun sync(){val active=session?:return;if(busy)return;busy=true;scope.launch{try{acceptCatalog(Cloud.catalog(validSession(active)));status="Catálogo atualizado"}catch(e:CancellationException){throw e}catch(e:AccessRevokedException){clearGroupAccess(e.message.orEmpty())}catch(e:Exception){status="Sem sincronização • catálogo salvo neste aparelho"}finally{busy=false}}}
@@ -313,6 +315,7 @@ class MainActivity: ComponentActivity() {
      }
     },status=status)
     restoreDraft?.let{draft->AlertDialog(onDismissRequest={if(!busy)restoreDraft=null},title={Text("Restaurar catálogo compartilhado?")},text={Column{Text("O backup contém ${draft.first.size} músicas e ${draft.second.size} repertórios. Esta operação substituirá o catálogo de todo o grupo. Exporte uma cópia atual antes de continuar.");if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error)}},confirmButton={TextButton(enabled=canEdit&&!needsReload&&!draftConflict,onClick={publish(draft.first,draft.second){restoreDraft=null;backupStatus="Backup restaurado com sucesso."}}){Text(if(busy)"Restaurando..." else "Restaurar")}},dismissButton={TextButton(enabled=!busy,onClick={restoreDraft=null;resetForm()}){Text("Cancelar")}})}
+    if(googleInviteDialog) AlertDialog(onDismissRequest={googleInviteDialog=false;googleInvite=""},title={Text("Ativar convite com Google")},text={OutlinedTextField(googleInvite,{googleInvite=it},label={Text("Código do convite")},singleLine=true)},confirmButton={TextButton(enabled=!busy&&googleInvite.isNotBlank(),onClick={val code=googleInvite;googleInvite="";googleInviteDialog=false;googleLogin(code)}){Text("Continuar com Google")}},dismissButton={TextButton(onClick={googleInviteDialog=false;googleInvite=""}){Text("Cancelar")}})
     if(settingsDialog) AlertDialog(onDismissRequest={settingsDialog=false},title={Text("Perfil e configurações")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
      Text(if(session==null)"Visitante • modo offline" else if(session?.role=="leader")"Perfil: líder" else "Perfil: integrante")
      Text(status,style=MaterialTheme.typography.bodySmall)
