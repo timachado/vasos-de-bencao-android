@@ -57,9 +57,7 @@ class MainActivity: ComponentActivity() {
   super.onCreate(savedInstanceState)
   val vault=SessionVault(this)
   val prefs=getSharedPreferences("vasos",MODE_PRIVATE)
-  val defaults=listOf(
-   Song("Barro em Tuas mãos","Exemplo fictício","G","Adoração","[G] Molda meu coração\n[C] Guia os meus passos\n[D] Em tua luz caminharei"),
-   Song("Janelas da manhã","Exemplo fictício","D","Celebração","[D] A manhã chegou\n[G] Renova nossa esperança\n[A] Cantaremos com alegria"))
+  val defaults=emptyList<Song>()
   setContent {
    var songs by remember { mutableStateOf(loadSongs(prefs,defaults)) }
    var sets by remember { mutableStateOf(loadSets(prefs)) }
@@ -168,7 +166,7 @@ class MainActivity: ComponentActivity() {
       val c=Cloud.catalog(active)
       switchFavorites(active.userId);acceptCatalog(c);session=active;runCatching{vault.save(active.refresh)}
       status="Catálogo atualizado";loginDialog=false;settingsDialog=false
-     }catch(e:CancellationException){throw e}catch(e:AccessRevokedException){status="Conta Google sem acesso ao grupo. Informe seu convite.";googleInviteDialog=true}catch(e:androidx.credentials.exceptions.GetCredentialCancellationException){status="Login Google cancelado."}catch(e:Exception){status=e.message?.takeIf{it.startsWith("Convite inválido")} ?: "Não foi possível entrar com Google. Verifique a configuração ou use seu login convencional."}finally{busy=false}
+     }catch(e:CancellationException){throw e}catch(e:AccessRevokedException){status="Conta Google sem acesso ao grupo. Informe seu convite.";googleInviteDialog=true}catch(e:androidx.credentials.exceptions.GetCredentialCancellationException){status="O Google não concluiu o login. Se você não cancelou, a configuração OAuth pode estar incorreta. Use o convite enquanto isso."}catch(e:Exception){status=e.message?.takeIf{it.startsWith("Convite inválido")} ?: "Não foi possível entrar com Google. Verifique a configuração ou use seu login convencional."}finally{busy=false}
     }
    }
    fun sync(){val active=session?:return;if(busy)return;busy=true;scope.launch{try{acceptCatalog(Cloud.catalog(validSession(active)));status="Catálogo atualizado"}catch(e:CancellationException){throw e}catch(e:AccessRevokedException){clearGroupAccess(e.message.orEmpty())}catch(e:Exception){status="Sem sincronização • catálogo salvo neste aparelho"}finally{busy=false}}}
@@ -448,7 +446,15 @@ class MainActivity: ComponentActivity() {
          Icon(Icons.Default.Person,contentDescription=null);Text("  Acessos do grupo")
         }
        }
-       if(tab=="Músicas"&&canEdit){Button(onClick={resetForm();editing=null;editor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Cadastrar música")}}
+       if(tab=="Músicas"){
+        if(canEdit) Button(onClick={resetForm();editing=null;editor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Cadastrar ou importar louvor")}
+        OutlinedButton(onClick={
+         val query=(search.trim().ifBlank{"louvores evangélicos"})+" letra cifra"
+         val uri=android.net.Uri.parse("https://www.google.com/search?q="+android.net.Uri.encode(query))
+         runCatching{startActivity(Intent(Intent.ACTION_VIEW,uri))}.onFailure{status="Não foi possível abrir o navegador."}
+        },modifier=Modifier.fillMaxWidth()){Text("Pesquisar louvores na internet")}
+        if(songs.isEmpty()) Text(if(canEdit)"Sua biblioteca está vazia. Pesquise um louvor e cadastre a letra autorizada ou importe um TXT/PDF." else "A biblioteca do grupo ainda está vazia. Entre com seu convite para sincronizar os louvores cadastrados pelo líder.",color=MaterialTheme.colorScheme.onSurfaceVariant)
+       }
        if(tab=="Início"&&search.isBlank()){
         BrandLogo(dark,Modifier.fillMaxWidth().height(180.dp))
         Card(shape=RoundedCornerShape(28.dp),colors=CardDefaults.cardColors(containerColor=navy,contentColor=Color.White),modifier=Modifier.fillMaxWidth()){
