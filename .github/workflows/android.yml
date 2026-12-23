@@ -72,7 +72,7 @@ jobs:
           set -euo pipefail
           if [ -z "$VASOS_KEYSTORE_BASE64" ] || [ -z "$VASOS_KEYSTORE_PASSWORD" ]; then
             echo "Secrets de assinatura ainda não configurados"
-            exit 0
+            exit 1
           fi
           umask 077
           key="$(mktemp)"
