@@ -673,6 +673,8 @@ fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(
  var importing by remember { mutableStateOf(false) }
  var importError by remember { mutableStateOf("") }
  var importedText by rememberSaveable { mutableStateOf<String?>(null) }
+ var preview by remember { mutableStateOf(false) }
+ if(preview) AlertDialog(onDismissRequest={preview=false},title={Text("Prévia da letra e cifras")},text={Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState())){Text(title.ifBlank{"Louvor"},style=MaterialTheme.typography.titleLarge);Text("Tom: "+key);SongText(Song(title,artist,key,category,lyrics,youtube,notes),0,true,22)}},confirmButton={TextButton(onClick={preview=false}){Text("Voltar à edição")}})
  val picker=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()){uri->
   if(uri!=null){
    importing=true;importError=""
@@ -731,6 +733,7 @@ fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(
   else {lyrics=value;importError=""}
  },modifier=Modifier.fillMaxWidth()){Text("Colar letra e cifras")}
  OutlinedTextField(lyrics,{lyrics=it},enabled=!busy&&!importing,modifier=Modifier.fillMaxWidth(),label={Text("Letra e cifras [C] (opcional com link)")},minLines=4)
+ OutlinedButton(enabled=!busy&&lyrics.isNotBlank(),onClick={preview=true},modifier=Modifier.fillMaxWidth()){Text("Pré-visualizar letra e cifras")}
  OutlinedTextField(youtube,{youtube=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Link HTTPS do YouTube")})
  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
   val context=LocalContext.current
