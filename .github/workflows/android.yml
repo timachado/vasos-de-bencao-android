@@ -77,11 +77,17 @@ jobs:
           umask 077
           key="$(mktemp)"
           trap 'rm -f "$key"' EXIT
-          printf '%s' "$VASOS_KEYSTORE_BASE64" | base64 -d > "$key"
+          printf '%s' "$VASOS_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$key"
+          if ! printf '%s  %s\n' '19487a69ff0c13df6790aebb2c29905c451124f372f24699a727cd92baf801d8' "$key" | sha256sum -c --status; then
+            echo "::error::O Base64 cadastrado não corresponde ao arquivo PKCS12 original."
+            exit 1
+          fi
+          export VASOS_KEYSTORE_PASSWORD="$(printf '%s' "$VASOS_KEYSTORE_PASSWORD" | tr -d '\r\n')"
+          keytool -list -storetype PKCS12 -keystore "$key" -storepass:env VASOS_KEYSTORE_PASSWORD -alias vasos >/dev/null
           tools="$ANDROID_HOME/build-tools/35.0.0"
           mkdir -p signed
           "$tools/zipalign" -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk signed/aligned.apk
-          "$tools/apksigner" sign --ks "$key" --ks-key-alias vasos --ks-pass env:VASOS_KEYSTORE_PASSWORD --out signed/Vasos-de-Bencao.apk signed/aligned.apk
+          "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias vasos --ks-pass env:VASOS_KEYSTORE_PASSWORD --out signed/Vasos-de-Bencao.apk signed/aligned.apk
           rm signed/aligned.apk
           "$tools/apksigner" verify --verbose --print-certs signed/Vasos-de-Bencao.apk | tee /tmp/vasos-cert.txt
           grep -qi 'b4da86e141b8de8d358c8e4393341773c82ab92cc6edf97bac682704eddd8316' /tmp/vasos-cert.txt
