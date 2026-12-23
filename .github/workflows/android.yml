@@ -63,3 +63,31 @@ jobs:
         with:
           name: Vasos-de-Bencao-release-sem-assinatura
           path: app/build/outputs/apk/release/app-release-unsigned.apk
+
+      - name: Assinar APK definitivo
+        env:
+          VASOS_KEYSTORE_BASE64: ${{ secrets.VASOS_KEYSTORE_BASE64 }}
+          VASOS_KEYSTORE_PASSWORD: ${{ secrets.VASOS_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VASOS_KEYSTORE_BASE64" ] || [ -z "$VASOS_KEYSTORE_PASSWORD" ]; then
+            echo "Secrets de assinatura ainda não configurados"
+            exit 0
+          fi
+          umask 077
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$VASOS_KEYSTORE_BASE64" | base64 -d > "$key"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p signed
+          "$tools/zipalign" -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk signed/aligned.apk
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias vasos --ks-pass env:VASOS_KEYSTORE_PASSWORD --out signed/Vasos-de-Bencao.apk signed/aligned.apk
+          rm signed/aligned.apk
+          "$tools/apksigner" verify --verbose --print-certs signed/Vasos-de-Bencao.apk | tee /tmp/vasos-cert.txt
+          grep -qi 'b4da86e141b8de8d358c8e4393341773c82ab92cc6edf97bac682704eddd8316' /tmp/vasos-cert.txt
+          "$tools/zipalign" -c -P 16 4 signed/Vasos-de-Bencao.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vasos-de-Bencao-assinado
+          path: signed/Vasos-de-Bencao.apk
+          if-no-files-found: ignore
