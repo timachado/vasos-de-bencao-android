@@ -327,6 +327,9 @@ class MainActivity: ComponentActivity() {
    var shift by rememberSaveable { mutableStateOf(0) }
    var stage by remember { mutableStateOf(false) }
    var auto by remember { mutableStateOf(false) }
+   var countdown by remember { mutableStateOf(0) }
+   fun toggleScroll(){if(auto||countdown>0){auto=false;countdown=0}else countdown=3}
+   LaunchedEffect(countdown){if(countdown>0){delay(1000);if(countdown==1){countdown=0;auto=true}else countdown--}}
    var speed by remember { mutableStateOf(prefs.getFloat("stage_speed",36f).coerceIn(12f,96f)) }
    val pauseRefresh by rememberUpdatedState(formOpen||stage)
    LaunchedEffect(session!=null){
@@ -378,8 +381,8 @@ class MainActivity: ComponentActivity() {
     else {if(selected!=null)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())}
     onDispose{window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())}
    }
-   LaunchedEffect(selected?.title,stage,entryIndex){auto=false;scroll.scrollTo(0)}
-   LaunchedEffect(formOpen){if(formOpen)auto=false}
+   LaunchedEffect(selected?.title,stage,entryIndex){auto=false;countdown=0;scroll.scrollTo(0)}
+   LaunchedEffect(formOpen){if(formOpen){auto=false;countdown=0}}
 
    var opening by remember { mutableStateOf(true) }
    LaunchedEffect(Unit){delay(1400);opening=false}
@@ -479,12 +482,12 @@ class MainActivity: ComponentActivity() {
     val stageSong=selected
     if(stage && stageSong!=null){
      Surface(color=Color.Black,contentColor=Color.White){StageReader(stageSong,shift,chords,font.coerceAtLeast(30),auto,speed,scroll,
-      position=openedSet?.let{"${entryIndex+1} de ${it.entries.size}"},
-      onExit={stage=false;auto=false},onAuto={auto=!auto},onSpeed={speed=it},
+      position=openedSet?.let{"${entryIndex+1} de ${it.entries.size}"},countdown=countdown,
+      onExit={stage=false;auto=false;countdown=0},onAuto={toggleScroll()},onSpeed={speed=it},
       onFont={font=it.coerceIn(30,42)},onChords={chords=!chords},
-      onShift={shift=Math.floorMod(shift+it,12)},onRestart={auto=false;scope.launch{scroll.scrollTo(0)}},
+      onShift={shift=Math.floorMod(shift+it,12)},onRestart={auto=false;countdown=0;scope.launch{scroll.scrollTo(0)}},
       onPrev=if(prevEntry){{stepEntry(-1)}}else null,onNext=if(nextEntry){{stepEntry(1)}}else null)}
-    }else Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={ if(selected==null) NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp,modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp).clip(RoundedCornerShape(30.dp))) { listOf("Início","Músicas","Repertórios","Favoritas").forEach { name -> NavigationBarItem(selected=tab==name,onClick={tab=name;category="Todas";search=""},icon={Icon(when(name){"Início"->Icons.Default.Home;"Músicas"->Icons.Default.List;"Repertórios"->Icons.Default.DateRange;else->Icons.Default.Favorite},contentDescription=name)},label={Text(name,fontSize=11.sp,fontWeight=if(tab==name) FontWeight.SemiBold else FontWeight.Normal)},colors=NavigationBarItemDefaults.colors(indicatorColor=MaterialTheme.colorScheme.secondaryContainer,selectedIconColor=MaterialTheme.colorScheme.primary,selectedTextColor=MaterialTheme.colorScheme.primary)) } } else Surface(tonalElevation=3.dp){Column(Modifier.navigationBarsPadding().padding(horizontal=16.dp,vertical=4.dp)){Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={auto=!auto},modifier=Modifier.weight(1f)){Text(if(auto)"Pausar rolagem" else "Iniciar rolagem")};OutlinedButton(onClick={auto=false;scope.launch{scroll.scrollTo(0)}}){Text("Reiniciar")}};Row(verticalAlignment=Alignment.CenterVertically){Text("Velocidade");Slider(value=speed,onValueChange={speed=it},valueRange=12f..96f,modifier=Modifier.weight(1f))}}} }) { padding ->
+    }else Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={ if(selected==null) NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp,modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp).clip(RoundedCornerShape(30.dp))) { listOf("Início","Músicas","Repertórios","Favoritas").forEach { name -> NavigationBarItem(selected=tab==name,onClick={tab=name;category="Todas";search=""},icon={Icon(when(name){"Início"->Icons.Default.Home;"Músicas"->Icons.Default.List;"Repertórios"->Icons.Default.DateRange;else->Icons.Default.Favorite},contentDescription=name)},label={Text(name,fontSize=11.sp,fontWeight=if(tab==name) FontWeight.SemiBold else FontWeight.Normal)},colors=NavigationBarItemDefaults.colors(indicatorColor=MaterialTheme.colorScheme.secondaryContainer,selectedIconColor=MaterialTheme.colorScheme.primary,selectedTextColor=MaterialTheme.colorScheme.primary)) } } else Surface(tonalElevation=3.dp){Column(Modifier.navigationBarsPadding().padding(horizontal=16.dp,vertical=4.dp)){Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={toggleScroll()},modifier=Modifier.weight(1f)){Text(if(countdown>0)"Iniciando em $countdown • Cancelar" else if(auto)"Pausar rolagem" else "Iniciar rolagem")};OutlinedButton(onClick={auto=false;countdown=0;scope.launch{scroll.scrollTo(0)}}){Text("Reiniciar")}};Row(verticalAlignment=Alignment.CenterVertically){Text("Velocidade");Slider(value=speed,onValueChange={speed=it},valueRange=12f..96f,modifier=Modifier.weight(1f))}}} }) { padding ->
      Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(if(selected==null)listScroll else scroll),verticalArrangement=Arrangement.spacedBy(12.dp)) {
       val song=selected
       if(song!=null){
@@ -857,7 +860,7 @@ private fun SongText(song:Song,shift:Int,chords:Boolean,font:Int){
 
 @Composable
 private fun StageReader(song:Song,shift:Int,chords:Boolean,font:Int,auto:Boolean,speed:Float,scroll:ScrollState,
- position:String?,onExit:()->Unit,onAuto:()->Unit,onSpeed:(Float)->Unit,onFont:(Int)->Unit,
+ position:String?,countdown:Int,onExit:()->Unit,onAuto:()->Unit,onSpeed:(Float)->Unit,onFont:(Int)->Unit,
  onChords:()->Unit,onShift:(Int)->Unit,onRestart:()->Unit,onPrev:(()->Unit)?,onNext:(()->Unit)?){
  Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().padding(horizontal=18.dp,vertical=8.dp)){
   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -884,7 +887,7 @@ private fun StageReader(song:Song,shift:Int,chords:Boolean,font:Int,auto:Boolean
     }
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
      FilledTonalButton(onClick=onChords,modifier=Modifier.weight(1f)){Text(if(chords)"Ocultar cifras" else "Mostrar cifras")}
-     Button(onClick=onAuto,modifier=Modifier.weight(1f)){Text(if(auto)"Pausar" else "Rolar")}
+     Button(onClick=onAuto,modifier=Modifier.weight(1f)){Text(if(countdown>0)"Cancelar ($countdown)" else if(auto)"Pausar" else "Rolar")}
     }
     Row(verticalAlignment=Alignment.CenterVertically){
      Text("Velocidade",style=MaterialTheme.typography.bodySmall)
