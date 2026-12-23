@@ -818,7 +818,14 @@ fun MetronomeDialog(onDismiss:()->Unit){
  var running by remember{mutableStateOf(false)}
  var beat by remember{mutableStateOf(0)}
  val tone=remember{runCatching{android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC,65)}.getOrNull()}
- DisposableEffect(tone){onDispose{tone?.release()}}
+ val lifecycle=androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+ DisposableEffect(tone,lifecycle){
+  val observer=androidx.lifecycle.LifecycleEventObserver{_,event->
+   if(event==androidx.lifecycle.Lifecycle.Event.ON_STOP){running=false;tone?.stopTone()}
+  }
+  lifecycle.addObserver(observer)
+  onDispose{lifecycle.removeObserver(observer);tone?.release()}
+ }
  LaunchedEffect(running,bpm){
   if(running){
    var index=0
