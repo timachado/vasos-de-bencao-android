@@ -44,3 +44,18 @@ internal fun decodeLyricFile(raw:ByteArray):String {
  }
  return decoded.removePrefix("\uFEFF").replace("\r\n","\n").replace('\r','\n').also{require(it.none{c->c=='\u0000'||(c.isISOControl()&&c!='\n'&&c!='\t')})}
 }
+
+internal fun offlineHymnMatches(title:String,path:String,lyrics:String,query:String):Boolean {
+ val haystack=foldSearch(title+" "+path+" "+lyrics)
+ return foldSearch(query).split(' ').filter{it.isNotBlank()}.all{it in haystack}
+}
+
+internal fun offlineHymnFormat(name:String,mime:String?):String? {
+ val extension=name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+ return when{
+  extension=="pdf"||mime=="application/pdf"->"PDF"
+  extension=="txt"||mime=="text/plain"->"TXT"
+  extension=="docx"||mime=="application/vnd.openxmlformats-officedocument.wordprocessingml.document"->"DOCX"
+  else->null
+ }
+}
