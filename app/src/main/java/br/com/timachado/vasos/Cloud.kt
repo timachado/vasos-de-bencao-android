@@ -6,7 +6,7 @@ import kotlinx.coroutines.withContext
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
-data class CloudSession(val access:String,val refresh:String,val role:String,val expiresAt:Long,val userId:String="")
+data class CloudSession(val access:String,val refresh:String,val role:String,val expiresAt:Long,val userId:String="",val displayName:String="",val avatarUrl:String="")
 class GoogleIdentity internal constructor(internal val payload:JSONObject)
 data class CloudCatalog(val revision:Long,val songs:JSONArray,val repertories:JSONArray)
 data class GroupMember(val id:String,val login:String,val role:String)
@@ -59,7 +59,7 @@ object Cloud {
   val access=o.getString("access_token")
   val roles=JSONArray(request("/rest/v1/memberships?select=role",token=access))
   if(roles.length()!=1)throw AccessRevokedException()
-  return CloudSession(access,o.getString("refresh_token"),roles.getJSONObject(0).getString("role"),System.currentTimeMillis()+o.optLong("expires_in",3600)*1000,o.getJSONObject("user").getString("id"))
+  return CloudSession(access,o.getString("refresh_token"),roles.getJSONObject(0).getString("role"),System.currentTimeMillis()+o.optLong("expires_in",3600)*1000,o.getJSONObject("user").getString("id"),o.getJSONObject("user").optJSONObject("user_metadata")?.let{it.optString("full_name").ifBlank{it.optString("name")}}.orEmpty().take(80),o.getJSONObject("user").optJSONObject("user_metadata")?.optString("avatar_url").orEmpty())
  }
  suspend fun catalog(session:CloudSession):CloudCatalog{
   val a=JSONArray(request("/rest/v1/catalog?id=eq.1&select=revision,songs,repertories",token=session.access))
