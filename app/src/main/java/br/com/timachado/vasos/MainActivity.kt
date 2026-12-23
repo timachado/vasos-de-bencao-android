@@ -846,19 +846,32 @@ private fun SongText(song:Song,shift:Int,chords:Boolean,font:Int){
  if(song.lyrics.isBlank()){Text("Letra e cifras ainda não cadastradas.",color=MaterialTheme.colorScheme.onSurfaceVariant);return}
  val lyric=remember(song.lyrics,shift,chords){if(chords)transposeLyrics(song.lyrics,shift) else lyricsWithoutChords(song.lyrics)}
  val tint=MaterialTheme.colorScheme.primary
+ val pattern=remember{Regex("\\[([^]\\n]+)\\]")}
  val rich=remember(lyric,tint,chords){
   buildAnnotatedString{
-   var start=0
-   if(chords)Regex("\\[([^]\\n]+)\\]").findAll(lyric).forEach{ match->
-    append(lyric.substring(start,match.range.first))
-    if(isChord(match.groupValues[1]))withStyle(SpanStyle(color=tint,fontWeight=FontWeight.Bold)){append(match.value)}
-    else append(match.value)
-    start=match.range.last+1
+   lyric.split('\n').forEachIndexed{index,line->
+    if(index>0)append("\n")
+    val matches=if(chords)pattern.findAll(line).filter{isChord(it.groupValues[1])}.toList() else emptyList()
+    if(matches.isEmpty())append(line)
+    else {
+     val words=StringBuilder()
+     val harmony=StringBuilder()
+     var start=0
+     matches.forEach{m->
+      words.append(line.substring(start,m.range.first))
+      while(harmony.length<words.length)harmony.append(' ')
+      while(words.length<harmony.length)words.append(' ')
+      harmony.append(m.groupValues[1]).append(' ')
+      start=m.range.last+1
+     }
+     words.append(line.substring(start))
+     withStyle(SpanStyle(color=tint,fontWeight=FontWeight.Bold)){append(harmony.toString().trimEnd())}
+     if(words.isNotBlank()){append("\n");append(words.toString())}
+    }
    }
-   append(lyric.substring(start))
   }
  }
- Text(rich,fontSize=font.sp,lineHeight=(font+11).sp,modifier=Modifier.fillMaxWidth())
+ Text(rich,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace,fontSize=font.sp,lineHeight=(font+11).sp,modifier=Modifier.fillMaxWidth())
 }
 
 @Composable
