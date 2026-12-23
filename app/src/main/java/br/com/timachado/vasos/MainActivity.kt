@@ -360,10 +360,10 @@ class MainActivity: ComponentActivity() {
    val listScroll=when(tab){"Músicas"->musicScroll;"Repertórios"->setsScroll;"Favoritas"->favoritesScroll;else->homeScroll}
    val scroll=rememberScrollState()
    val pixelsPerSecond=with(LocalDensity.current){speed.dp.toPx()}
-   LaunchedEffect(auto,stage,speed,selected,entryIndex){
-    if(auto&&stage){
+   LaunchedEffect(auto,stage,speed,selected,entryIndex,formOpen){
+    if(auto&&selected!=null&&!formOpen){
      var last=withFrameNanos{it}
-     while(auto&&stage){
+     while(auto&&selected!=null){
       val frame=withFrameNanos{it}
       if(scroll.maxValue!=Int.MAX_VALUE&&scroll.value>=scroll.maxValue){auto=false;break}
       val seconds=((frame-last)/1_000_000_000.0).coerceIn(0.0,0.1)
@@ -372,13 +372,14 @@ class MainActivity: ComponentActivity() {
     }
    }
    LaunchedEffect(chords,font,speed){prefs.edit().putBoolean("show_chords",chords).putInt("font_size",font).putFloat("stage_speed",speed).apply()}
-   DisposableEffect(stage){
+   DisposableEffect(stage,selected!=null){
     val controller=androidx.core.view.WindowCompat.getInsetsController(window,window.decorView)
     if(stage){window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);controller.systemBarsBehavior=androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE;controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())}
-    else {window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())}
+    else {if(selected!=null)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())}
     onDispose{window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())}
    }
-   LaunchedEffect(selected?.title,stage,entryIndex){scroll.scrollTo(0)}
+   LaunchedEffect(selected?.title,stage,entryIndex){auto=false;scroll.scrollTo(0)}
+   LaunchedEffect(formOpen){if(formOpen)auto=false}
 
    var opening by remember { mutableStateOf(true) }
    LaunchedEffect(Unit){delay(1400);opening=false}
@@ -481,9 +482,9 @@ class MainActivity: ComponentActivity() {
       position=openedSet?.let{"${entryIndex+1} de ${it.entries.size}"},
       onExit={stage=false;auto=false},onAuto={auto=!auto},onSpeed={speed=it},
       onFont={font=it.coerceIn(30,42)},onChords={chords=!chords},
-      onShift={shift=Math.floorMod(shift+it,12)},onRestart={scope.launch{scroll.scrollTo(0)}},
+      onShift={shift=Math.floorMod(shift+it,12)},onRestart={auto=false;scope.launch{scroll.scrollTo(0)}},
       onPrev=if(prevEntry){{stepEntry(-1)}}else null,onNext=if(nextEntry){{stepEntry(1)}}else null)}
-    }else Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={ if(selected==null) NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp,modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp).clip(RoundedCornerShape(30.dp))) { listOf("Início","Músicas","Repertórios","Favoritas").forEach { name -> NavigationBarItem(selected=tab==name,onClick={tab=name;category="Todas";search=""},icon={Icon(when(name){"Início"->Icons.Default.Home;"Músicas"->Icons.Default.List;"Repertórios"->Icons.Default.DateRange;else->Icons.Default.Favorite},contentDescription=name)},label={Text(name,fontSize=11.sp,fontWeight=if(tab==name) FontWeight.SemiBold else FontWeight.Normal)},colors=NavigationBarItemDefaults.colors(indicatorColor=MaterialTheme.colorScheme.secondaryContainer,selectedIconColor=MaterialTheme.colorScheme.primary,selectedTextColor=MaterialTheme.colorScheme.primary)) } } }) { padding ->
+    }else Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={ if(selected==null) NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp,modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp).clip(RoundedCornerShape(30.dp))) { listOf("Início","Músicas","Repertórios","Favoritas").forEach { name -> NavigationBarItem(selected=tab==name,onClick={tab=name;category="Todas";search=""},icon={Icon(when(name){"Início"->Icons.Default.Home;"Músicas"->Icons.Default.List;"Repertórios"->Icons.Default.DateRange;else->Icons.Default.Favorite},contentDescription=name)},label={Text(name,fontSize=11.sp,fontWeight=if(tab==name) FontWeight.SemiBold else FontWeight.Normal)},colors=NavigationBarItemDefaults.colors(indicatorColor=MaterialTheme.colorScheme.secondaryContainer,selectedIconColor=MaterialTheme.colorScheme.primary,selectedTextColor=MaterialTheme.colorScheme.primary)) } } else Surface(tonalElevation=3.dp){Column(Modifier.navigationBarsPadding().padding(horizontal=16.dp,vertical=4.dp)){Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={auto=!auto},modifier=Modifier.weight(1f)){Text(if(auto)"Pausar rolagem" else "Iniciar rolagem")};OutlinedButton(onClick={auto=false;scope.launch{scroll.scrollTo(0)}}){Text("Reiniciar")}};Row(verticalAlignment=Alignment.CenterVertically){Text("Velocidade");Slider(value=speed,onValueChange={speed=it},valueRange=12f..96f,modifier=Modifier.weight(1f))}}} }) { padding ->
      Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(if(selected==null)listScroll else scroll),verticalArrangement=Arrangement.spacedBy(12.dp)) {
       val song=selected
       if(song!=null){
