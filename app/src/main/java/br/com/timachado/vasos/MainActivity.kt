@@ -676,6 +676,11 @@ fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(
  Text("Use [C], [Am] ou [G/B] para inserir cifras. Você pode salvar somente com um link de vídeo oficial e adicionar a letra autorizada depois.",style=MaterialTheme.typography.bodySmall)
  OutlinedButton(enabled=!busy&&!importing,onClick={picker.launch(arrayOf("text/plain","application/pdf"))},modifier=Modifier.fillMaxWidth()){Text(if(importing)"Importando..." else "Importar letra de TXT ou PDF")}
  if(importError.isNotBlank())Text(importError,color=MaterialTheme.colorScheme.error)
+ val letrasContext=LocalContext.current
+ OutlinedButton(enabled=!busy&&title.isNotBlank(),onClick={
+  val query=android.net.Uri.encode("site:letras.mus.br $title $artist")
+  runCatching{letrasContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://www.google.com/search?q="+query)))}
+ },modifier=Modifier.fillMaxWidth()){Text("Buscar no Letras.mus.br")}
  OutlinedTextField(lyrics,{lyrics=it},enabled=!busy&&!importing,modifier=Modifier.fillMaxWidth(),label={Text("Letra e cifras [C] (opcional com link)")},minLines=4)
  OutlinedTextField(youtube,{youtube=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Link HTTPS do YouTube")})
  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
