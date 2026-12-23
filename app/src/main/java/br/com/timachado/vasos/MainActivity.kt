@@ -684,6 +684,14 @@ fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(
   val query=android.net.Uri.encode("site:letras.mus.br $title $artist")
   runCatching{letrasContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://www.google.com/search?q="+query)))}
  },modifier=Modifier.fillMaxWidth()){Text("Buscar no Letras.mus.br")}
+ OutlinedButton(enabled=!busy&&!importing,onClick={
+  val clipboard=letrasContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+  val value=clipboard.primaryClip?.getItemAt(0)?.coerceToText(letrasContext)?.toString().orEmpty()
+  if(value.isBlank())importError="Nenhuma letra copiada."
+  else if(value.length>262144)importError="Texto acima do limite."
+  else if(lyrics.isNotBlank())importedText=value
+  else {lyrics=value;importError=""}
+ },modifier=Modifier.fillMaxWidth()){Text("Colar letra e cifras")}
  OutlinedTextField(lyrics,{lyrics=it},enabled=!busy&&!importing,modifier=Modifier.fillMaxWidth(),label={Text("Letra e cifras [C] (opcional com link)")},minLines=4)
  OutlinedTextField(youtube,{youtube=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Link HTTPS do YouTube")})
  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
