@@ -98,6 +98,11 @@ class MainActivity: ComponentActivity() {
    val canEdit=leader && !busy
    var backupStatus by remember { mutableStateOf("") }
    val backupContext=LocalContext.current
+   var reminderSet by remember { mutableStateOf<WorshipSet?>(null) }
+   val reminderPermission=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){granted->
+    val target=reminderSet;reminderSet=null
+    status=if(granted&&target!=null&&runCatching{MeetingReminder.schedule(backupContext,target)}.getOrDefault(false))"Lembrete agendado para aproximadamente 8h." else "Lembrete não agendado."
+   }
    var pdfSet by remember { mutableStateOf<WorshipSet?>(null) }
    val pdfPicker=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/pdf")){uri->
     val draft=pdfSet;pdfSet=null
@@ -491,6 +496,11 @@ class MainActivity: ComponentActivity() {
               startActivity(event)
              }catch(e:Exception){status="Não foi possível abrir o calendário do celular."}
             }){Text("Agenda")}
+            TextButton(onClick={
+             if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+              reminderSet=set;reminderPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+             }else status=if(runCatching{MeetingReminder.schedule(backupContext,set)}.getOrDefault(false))"Lembrete agendado para aproximadamente 8h." else "Escolha um encontro futuro."
+            }){Text("Lembrete")}
            }
           }
          }
