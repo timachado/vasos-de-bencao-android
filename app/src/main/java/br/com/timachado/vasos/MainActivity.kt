@@ -354,6 +354,7 @@ class MainActivity: ComponentActivity() {
      if(session==null) TextButton(enabled=!busy,onClick={settingsDialog=false;loginDialog=true}){Text("Entrar / Ativar convite")}
      else TextButton(enabled=!busy,onClick={settingsDialog=false;signOut()}){Text("Sair da conta")}
      if(leader){OutlinedButton(enabled=!busy,onClick={backupPicker.launch("Vasos-backup-"+java.time.LocalDate.now()+".json")}){Text("Exportar backup do catálogo")};OutlinedButton(enabled=canEdit,onClick={resetForm();restorePicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}){Text("Restaurar backup")};if(backupStatus.isNotBlank())Text(backupStatus,style=MaterialTheme.typography.bodySmall)}
+     UpdateCheckButton()
      Text("Desenvolvido por T.I. Machado",style=MaterialTheme.typography.bodySmall)
     }},confirmButton={TextButton(onClick={settingsDialog=false}){Text("Concluir")}})
     if(accessDialog&&leader) GroupAccessDialog(
@@ -880,4 +881,40 @@ fun LocalProfileDialog(userId:String,onDismiss:()->Unit){
    check(prefs.edit().putString(key,name.trim()).commit())
   };onDismiss()
  }catch(e:CancellationException){throw e}catch(e:Exception){error="Não foi possível salvar o perfil."}finally{busy=false}}}){Text("Salvar")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Cancelar")}})
+}
+
+@Composable
+fun UpdateCheckButton(){
+ val context=LocalContext.current
+ val scope=rememberCoroutineScope()
+ var checking by remember{mutableStateOf(false)}
+ var message by remember{mutableStateOf("")}
+ var available by remember{mutableStateOf(false)}
+ OutlinedButton(enabled=!checking,onClick={checking=true;available=false;scope.launch{
+  try{
+   val installed=context.packageManager.getPackageInfo(context.packageName,0).versionName.orEmpty()
+   val latest=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+    val connection=java.net.URL("https://api.github.com/repos/timachado/vasos-de-bencao-android/releases/latest").openConnection() as javax.net.ssl.HttpsURLConnection
+    try{
+     connection.connectTimeout=10000;connection.readTimeout=10000
+     connection.setRequestProperty("Accept","application/vnd.github+json")
+     connection.setRequestProperty("User-Agent","Vasos-de-Bencao")
+     if(connection.responseCode==404)null else {
+      check(connection.responseCode==200)
+      org.json.JSONObject(connection.inputStream.bufferedReader().use{it.readText()}).getString("tag_name")
+     }
+    }finally{connection.disconnect()}
+   }
+   fun parts(v:String):List<Int>?{
+    val clean=v.removePrefix("v")
+    if(!Regex("^[0-9]+[.][0-9]+[.][0-9]+$").matches(clean))return null
+    return clean.split(".").map{it.toIntOrNull()?:return null}
+   }
+   val a=parts(installed);val b=latest?.let{parts(it)}
+   available=a!=null&&b!=null&&(0..2).firstOrNull{a[it]!=b[it]}?.let{b[it]>a[it]}==true
+   message=when{latest==null->"Nenhuma versão pública disponível.";a==null||b==null->"Não foi possível comparar as versões.";available->"Nova versão disponível: "+latest;else->"Você está com a versão atual."}
+  }catch(e:CancellationException){throw e}catch(e:Exception){message="Não foi possível verificar atualizações. Tente novamente."}finally{checking=false}
+ }}){Text(if(checking)"Verificando..." else "Verificar atualizações")}
+ if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
+ if(available)TextButton(onClick={try{context.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/timachado/vasos-de-bencao-android/releases/latest")))}catch(e:Exception){message="Não foi possível abrir a página de atualização."}}){Text("Abrir versão oficial")}
 }
