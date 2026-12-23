@@ -71,6 +71,7 @@ class MainActivity: ComponentActivity() {
    var accessDialog by remember { mutableStateOf(false) }
    var settingsDialog by remember { mutableStateOf(false) }
    var metronomeDialog by remember { mutableStateOf(false) }
+   var repertoireFilter by rememberSaveable { mutableStateOf("Programados") }
    var favorites by remember { mutableStateOf(prefs.getStringSet("favorites",emptySet())!!.toSet()) }
    var favoriteOwner by remember { mutableStateOf(prefs.getString("favorite_owner","demo")?:"demo") }
    fun switchFavorites(owner:String){
@@ -453,11 +454,19 @@ class MainActivity: ComponentActivity() {
        }
        if(tab=="Repertórios"){
         if(canEdit) Button(onClick={resetForm();currentSet=null;setEditor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Novo repertório")}
-        if(sets.isEmpty())Text("Nenhum repertório programado",color=MaterialTheme.colorScheme.onSurfaceVariant)
-        sets.sortedBy{it.date}.forEach{set->
+        val today=java.time.LocalDate.now().toString()
+        val upcoming=sets.filter{it.date>=today}.sortedBy{it.date}
+        val previous=sets.filter{it.date<today}.sortedByDescending{it.date}
+        LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+         items(3){i->val option=listOf("Programados","Histórico","Todos")[i];FilterChip(selected=repertoireFilter==option,onClick={repertoireFilter=option},label={Text(option)})}
+        }
+        val visibleSets=when(repertoireFilter){"Histórico"->previous;"Todos"->upcoming+previous;else->upcoming}
+        Text("${visibleSets.size} repertório(s)",style=MaterialTheme.typography.bodySmall)
+        if(visibleSets.isEmpty())Text(if(repertoireFilter=="Histórico")"Nenhum repertório anterior." else "Nenhum repertório encontrado.",color=MaterialTheme.colorScheme.onSurfaceVariant)
+        visibleSets.forEach{set->
          Card(shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
           Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-           Text(set.title,style=MaterialTheme.typography.titleLarge);Text(formatDate(set.date))
+           Text(set.title,style=MaterialTheme.typography.titleLarge);Text(formatDate(set.date));if(set.date<today)Text("Data anterior",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
            set.entries.forEachIndexed{i,e->val item=songs.find{it.title==e.first};TextButton(enabled=item!=null,onClick={openEntry(set,i)}){Text("${i+1}. ${e.first} • Tom ${e.second}"+if(item==null)" (indisponível)" else "")}}
            if(set.entries.isEmpty())Text("Nenhuma música neste repertório",color=MaterialTheme.colorScheme.onSurfaceVariant)
            val firstAvailable=set.entries.indexOfFirst{e->songs.any{it.title==e.first}}
