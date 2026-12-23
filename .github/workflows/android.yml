@@ -83,7 +83,13 @@ jobs:
             exit 1
           fi
           export VASOS_KEYSTORE_PASSWORD="$(printf '%s' "$VASOS_KEYSTORE_PASSWORD" | tr -d '\r\n')"
-          keytool -list -storetype PKCS12 -keystore "$key" -storepass:env VASOS_KEYSTORE_PASSWORD -alias vasos >/dev/null
+          echo "Integridade PKCS12 confirmada."
+          export VASOS_KEYSTORE_PASSWORD="$(printf '%s' "$VASOS_KEYSTORE_PASSWORD" | tr -d '[:space:]')"
+          if ! keytool -list -storetype PKCS12 -keystore "$key" -storepass:env VASOS_KEYSTORE_PASSWORD -alias vasos; then
+            echo "::error::Chave íntegra, mas senha ou alias não aceito pelo Keytool."
+            exit 1
+          fi
+          echo "Senha e alias confirmados."
           tools="$ANDROID_HOME/build-tools/35.0.0"
           mkdir -p signed
           "$tools/zipalign" -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk signed/aligned.apk
