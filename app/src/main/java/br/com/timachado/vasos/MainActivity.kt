@@ -637,7 +637,9 @@ fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(
  OutlinedTextField(youtube,{youtube=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Link HTTPS do YouTube")})
  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
   val context=LocalContext.current
-  TextButton(enabled=!busy&&title.isNotBlank(),onClick={runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://www.youtube.com/results?search_query="+android.net.Uri.encode("$title $artist louvor"))))}}){Text("Buscar no YouTube")}
+  var youtubeSearch by remember{mutableStateOf(false)}
+  TextButton(enabled=!busy&&title.isNotBlank(),onClick={youtubeSearch=true}){Text("Buscar no YouTube")}
+  if(youtubeSearch) YouTubeSearchDialog("$title $artist louvor",onDismiss={youtubeSearch=false},onPick={youtube=it;youtubeSearch=false})
   TextButton(enabled=!busy,onClick={
    val clipboard=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
    val candidate=clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
@@ -1046,4 +1048,39 @@ private fun YouTubeLesson(link:String){
   }
  }
  TextButton(onClick={runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(link)))}}){Text("Abrir no YouTube")}
+}
+
+@Composable
+private fun YouTubeSearchDialog(query:String,onDismiss:()->Unit,onPick:(String)->Unit){
+ val context=LocalContext.current
+ var selectedLink by remember{mutableStateOf("")}
+ val view=remember(query){android.webkit.WebView(context).apply{
+  settings.javaScriptEnabled=true
+  settings.domStorageEnabled=true
+  settings.allowFileAccess=false
+  settings.allowContentAccess=false
+  settings.mediaPlaybackRequiresUserGesture=true
+  webViewClient=object:android.webkit.WebViewClient(){
+   override fun shouldOverrideUrlLoading(view:android.webkit.WebView,request:android.webkit.WebResourceRequest):Boolean{
+    if(!request.isForMainFrame)return false
+    val u=request.url
+    return u.scheme!="https"||u.host !in listOf("www.youtube.com","m.youtube.com","youtube.com")
+   }
+   override fun onPageFinished(view:android.webkit.WebView,url:String){
+    super.onPageFinished(view,url)
+    val u=android.net.Uri.parse(url)
+    val id=if(u.path=="/watch")u.getQueryParameter("v") else if(u.pathSegments.firstOrNull() in listOf("shorts","live"))u.pathSegments.getOrNull(1) else null
+    selectedLink=if(u.scheme=="https"&&u.host in listOf("www.youtube.com","m.youtube.com","youtube.com")&&id!=null&&Regex("^[A-Za-z0-9_-]{11}$").matches(id))"https://www.youtube.com/watch?v="+id else ""
+   }
+  }
+  loadUrl("https://m.youtube.com/results?search_query="+android.net.Uri.encode(query))
+ }}
+ DisposableEffect(view){onDispose{view.stopLoading();view.destroy()}}
+ AlertDialog(onDismissRequest=onDismiss,title={Text("Buscar louvor no YouTube")},text={
+  Column{
+   Text("Abra o vídeo desejado e toque em Usar vídeo.",style=MaterialTheme.typography.bodySmall)
+   androidx.compose.ui.viewinterop.AndroidView(factory={view},modifier=Modifier.fillMaxWidth().height(400.dp))
+   TextButton(onClick={if(view.canGoBack())view.goBack()}){Text("Voltar na busca")}
+  }
+ },confirmButton={TextButton(enabled=selectedLink.isNotBlank(),onClick={onPick(selectedLink)}){Text("Usar vídeo")}},dismissButton={TextButton(onClick=onDismiss){Text("Fechar")}})
 }
