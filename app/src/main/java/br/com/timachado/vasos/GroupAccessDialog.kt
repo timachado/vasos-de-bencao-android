@@ -26,6 +26,7 @@ internal fun GroupAccessDialog(sessionProvider:suspend ()->CloudSession,onDismis
     var message by remember{mutableStateOf("")}
     var revoke by remember{mutableStateOf<GroupMember?>(null)}
     var cancelAll by remember{mutableStateOf(false)}
+    var legacyAccess by remember{mutableStateOf(false)}
     fun action(block:suspend (CloudSession)->Unit){
         if(busy)return
         busy=true
@@ -56,7 +57,10 @@ internal fun GroupAccessDialog(sessionProvider:suspend ()->CloudSession,onDismis
         dismissButton={TextButton(enabled=!busy,onClick={cancelAll=false}){Text("Voltar")}})
     AlertDialog(onDismissRequest={if(!busy)onDismiss()},title={Text("Acessos do grupo")},text={
         Column(Modifier.heightIn(max=470.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            Text("Gere um convite individual para cada integrante. O código vale por sete dias e só pode ser usado uma vez.",style=MaterialTheme.typography.bodyMedium)
+            Text("Novos integrantes entram diretamente com o Google. Gerencie as permissões do grupo aqui.",style=MaterialTheme.typography.bodyMedium)
+            TextButton(enabled=!busy,onClick={legacyAccess=!legacyAccess}){Text(if(legacyAccess)"Ocultar opções de acesso antigo" else "Opções de acesso antigo")}
+            if(legacyAccess){
+            Text("Convites opcionais para contas antigas sem Google.",style=MaterialTheme.typography.bodySmall)
             Button(enabled=!busy,onClick={action{invite=Cloud.newInvite(it);message="Convite gerado"}},modifier=Modifier.fillMaxWidth()){
                 Text("Gerar convite")
             }
@@ -71,13 +75,14 @@ internal fun GroupAccessDialog(sessionProvider:suspend ()->CloudSession,onDismis
                             message="Convite copiado"
                         },modifier=Modifier.fillMaxWidth()){Text("Copiar código")}
                         FilledTonalButton(onClick={
-                            val text="Convite individual • Vasos de Bênção\nAbra o aplicativo, toque em Entrar / Ativar convite e escolha Tenho convite.\nCódigo: "+formatted+"\nVálido por 7 dias e para um único cadastro."
+                            val text="Convite individual • Vasos de Bênção\nAbra o aplicativo, toque em Perfil e configurações, Acessar conta antiga e escolha Tenho convite.\nCódigo: "+formatted+"\nVálido por 7 dias e para um único cadastro."
                             context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,text)},"Compartilhar convite"))
                         },modifier=Modifier.fillMaxWidth()){Text("Compartilhar convite")}
                     }
                 }
             }
             TextButton(enabled=!busy,onClick={cancelAll=true}){Text("Cancelar convites pendentes")}
+            }
             HorizontalDivider()
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                 Text("Integrantes",style=MaterialTheme.typography.titleMedium)
@@ -98,4 +103,5 @@ internal fun GroupAccessDialog(sessionProvider:suspend ()->CloudSession,onDismis
         }
     },confirmButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Fechar")}})
 }
+
 

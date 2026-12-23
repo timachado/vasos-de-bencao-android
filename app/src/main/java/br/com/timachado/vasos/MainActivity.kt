@@ -138,25 +138,21 @@ class MainActivity: ComponentActivity() {
    var editor by remember { mutableStateOf(false) }
    var discovery by remember { mutableStateOf(false) }
    var newSongSeed by remember { mutableStateOf<Song?>(null) }
-   var googleInviteDialog by remember { mutableStateOf(false) }
-   var googleInvite by remember { mutableStateOf("") }
-   var pendingGoogle by remember { mutableStateOf<GoogleIdentity?>(null) }
    var deleting by remember { mutableStateOf<Song?>(null) }
    var deletingSet by remember { mutableStateOf<WorshipSet?>(null) }
    var restoreDraft by remember { mutableStateOf<Pair<List<Song>,List<WorshipSet>>?>(null) }
-   val formOpen=discovery||googleInviteDialog||editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog||settingsDialog||profileDialog||metronomeDialog||restoreDraft!=null
+   val formOpen=discovery||editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog||settingsDialog||profileDialog||metronomeDialog||restoreDraft!=null
    fun acceptCatalog(c:CloudCatalog){
     if(!prefs.getBoolean("cloud_cache_initialized",false)){prefs.edit().putString("pre_cloud_songs",prefs.getString("songs_v1",null)).putString("pre_cloud_sets",prefs.getString("sets_v1",null)).putBoolean("cloud_cache_initialized",true).commit()}
     prefs.edit().putString("songs_v1",c.songs.toString()).putString("sets_v1",c.repertories.toString()).apply()
     songs=loadSongs(prefs,defaults);sets=loadSets(prefs);revision=c.revision
    }
    suspend fun validSession(active:CloudSession):CloudSession{if(System.currentTimeMillis()<active.expiresAt-60000)return active;val renewed=Cloud.refresh(active);session=renewed;switchFavorites(renewed.userId);runCatching{vault.save(renewed.refresh)};return renewed}
-   fun googleLogin(invite:String?=null){
+   fun googleLogin(){
     if(busy)return
     busy=true;status="Entrando com Google..."
     scope.launch{
      try{
-      val identity=if(invite!=null&&pendingGoogle!=null)pendingGoogle!! else {
       val nonceBytes=ByteArray(32).also{java.security.SecureRandom().nextBytes(it)}
       val nonce=android.util.Base64.encodeToString(nonceBytes,android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
       val hashed=java.security.MessageDigest.getInstance("SHA-256").digest(nonce.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
@@ -166,18 +162,11 @@ class MainActivity: ComponentActivity() {
       val credential=result.credential
       require(credential is androidx.credentials.CustomCredential && credential.type==com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL)
       val token=com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.createFrom(credential.data).idToken
-      Cloud.googleIdentity(token,nonce).also{pendingGoogle=it}
-      }
-      val active=Cloud.finishGoogleLogin(identity,invite)
-      pendingGoogle=null;googleInviteDialog=false;googleInvite=""
+      val active=Cloud.finishGoogleLogin(Cloud.googleIdentity(token,nonce))
       val c=Cloud.catalog(active)
       switchFavorites(active.userId);acceptCatalog(c);session=active;runCatching{vault.save(active.refresh)}
       status="Catálogo atualizado";loginDialog=false;settingsDialog=false
-     }catch(e:CancellationException){throw e}catch(e:AccessRevokedException){status="Conta Google confirmada. Informe seu convite para acessar o grupo.";googleInviteDialog=true}catch(e:androidx.credentials.exceptions.GetCredentialCancellationException){pendingGoogle=null;status="O Google não concluiu a seleção. Se você não cancelou, confira o certificado SHA-1 no Google Cloud."}catch(e:androidx.credentials.exceptions.NoCredentialException){pendingGoogle=null;status="Nenhuma conta Google disponível. Confira sua conta e os serviços Google Play."}catch(e:Exception){
-      val invalidInvite=e.message?.startsWith("Convite inválido")==true
-      if(invalidInvite&&pendingGoogle!=null){status=e.message.orEmpty();googleInviteDialog=true}
-      else{pendingGoogle=null;status="Não foi possível entrar com Google. Confira a conexão e a configuração do aplicativo. Seu login por convite continua disponível."}
-     }finally{busy=false}
+     }catch(e:CancellationException){throw e}catch(e:AccessRevokedException){status="Seu acesso ao grupo não está disponível. Fale com o responsável pelo grupo."}catch(e:androidx.credentials.exceptions.GetCredentialCancellationException){status="A seleção da conta Google não foi concluída. Tente novamente."}catch(e:androidx.credentials.exceptions.NoCredentialException){status="Nenhuma conta Google disponível. Confira sua conta e os serviços Google Play."}catch(e:Exception){status="Não foi possível entrar com Google. Verifique sua conexão e tente novamente."}finally{busy=false}
     }
    }
    fun sync(){val active=session?:return;if(busy)return;busy=true;scope.launch{try{acceptCatalog(Cloud.catalog(validSession(active)));status="Catálogo atualizado"}catch(e:CancellationException){throw e}catch(e:AccessRevokedException){clearGroupAccess(e.message.orEmpty())}catch(e:Exception){status="Sem sincronização • catálogo salvo neste aparelho"}finally{busy=false}}}
@@ -347,7 +336,6 @@ class MainActivity: ComponentActivity() {
      }
     },status=status)
     restoreDraft?.let{draft->AlertDialog(onDismissRequest={if(!busy)restoreDraft=null},title={Text("Restaurar catálogo compartilhado?")},text={Column{Text("O backup contém ${draft.first.size} músicas e ${draft.second.size} repertórios. Esta operação substituirá o catálogo de todo o grupo. Exporte uma cópia atual antes de continuar.");if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error)}},confirmButton={TextButton(enabled=canEdit&&!needsReload&&!draftConflict,onClick={publish(draft.first,draft.second){restoreDraft=null;backupStatus="Backup restaurado com sucesso."}}){Text(if(busy)"Restaurando..." else "Restaurar")}},dismissButton={TextButton(enabled=!busy,onClick={restoreDraft=null;resetForm()}){Text("Cancelar")}})}
-    if(googleInviteDialog) AlertDialog(onDismissRequest={if(!busy){googleInviteDialog=false;googleInvite="";pendingGoogle=null}},title={Text("Ativar convite com Google")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){Text(status);OutlinedTextField(googleInvite,{googleInvite=it},label={Text("Código do convite")},singleLine=true,enabled=!busy)}},confirmButton={TextButton(enabled=!busy&&validInvite(googleInvite),onClick={googleLogin(googleInvite.trim())}){Text(if(busy)"Verificando..." else "Ativar acesso")}},dismissButton={TextButton(enabled=!busy,onClick={googleInviteDialog=false;googleInvite="";pendingGoogle=null}){Text("Cancelar")}})
     if(metronomeDialog) MetronomeDialog{metronomeDialog=false}
     if(profileDialog) session?.let{active->LocalProfileDialog(active.userId){profileDialog=false}}
     if(settingsDialog) AlertDialog(onDismissRequest={settingsDialog=false},title={Text("Perfil e configurações")},text={Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -361,7 +349,7 @@ class MainActivity: ComponentActivity() {
      Text("Velocidade do modo palco")
      Slider(value=speed,onValueChange={speed=it},valueRange=12f..96f)
      OutlinedButton(onClick={settingsDialog=false;metronomeDialog=true}){Text("Metrônomo de ensaio")}
-     if(session==null) TextButton(enabled=!busy,onClick={settingsDialog=false;loginDialog=true}){Text("Entrar / Ativar convite")}
+     if(session==null) Column{Button(enabled=!busy,onClick={settingsDialog=false;googleLogin()},modifier=Modifier.fillMaxWidth()){Text("Continuar com Google")};TextButton(enabled=!busy,onClick={settingsDialog=false;loginDialog=true}){Text("Acessar conta antiga")}}
      else TextButton(enabled=!busy,onClick={settingsDialog=false;signOut()}){Text("Sair da conta")}
      if(leader){OutlinedButton(enabled=!busy,onClick={backupPicker.launch("Vasos-backup-"+java.time.LocalDate.now()+".json")}){Text("Exportar backup do catálogo")};OutlinedButton(enabled=canEdit,onClick={resetForm();restorePicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}){Text("Restaurar backup")};if(backupStatus.isNotBlank())Text(backupStatus,style=MaterialTheme.typography.bodySmall)}
      UpdateCheckButton()
@@ -457,7 +445,7 @@ class MainActivity: ComponentActivity() {
         Text(status,style=MaterialTheme.typography.bodySmall)
         FilledTonalButton(onClick={settingsDialog=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Person,contentDescription=null);Text("  Perfil e configurações")}
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-         if(session==null) Column(verticalArrangement=Arrangement.spacedBy(6.dp)){Button(enabled=!busy,onClick={loginDialog=true}){Text("Entrar / Ativar convite")};OutlinedButton(enabled=!busy,onClick={googleLogin()}){Text("Continuar com Google")}}
+         if(session==null) Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){Button(enabled=!busy,onClick={googleLogin()},modifier=Modifier.fillMaxWidth()){Text("Continuar com Google")}}
          else {TextButton(enabled=!busy,onClick={sync()}){Text("Atualizar")};TextButton(enabled=!busy,onClick={signOut()}){Text("Sair")};Text(if(session?.role=="leader")"Líder" else "Integrante")}
         }
         if(leader) FilledTonalButton(enabled=!busy,onClick={accessDialog=true},modifier=Modifier.fillMaxWidth()){
