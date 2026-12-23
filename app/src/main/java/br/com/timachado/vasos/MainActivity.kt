@@ -422,7 +422,7 @@ class MainActivity: ComponentActivity() {
          TextButton(enabled=nextEntry,onClick={stepEntry(1)}){Text("Próxima")}
         }
        }
-       if(!stage){if(canEdit&&songs.any{it.title==song.title}) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){TextButton(onClick={resetForm();editing=songs.find{it.title==song.title}?:song;editor=true}){Text("Editar")};TextButton(onClick={resetForm();deleting=songs.find{it.title==song.title}?:song}){Text("Excluir")}};if(song.notes.isNotBlank())Text("Ensaio: "+song.notes);if(song.youtube.isNotBlank())TextButton(onClick={runCatching{startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(song.youtube)))}}){Text("Abrir YouTube")}}
+       if(!stage){if(canEdit&&songs.any{it.title==song.title}) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){TextButton(onClick={resetForm();editing=songs.find{it.title==song.title}?:song;editor=true}){Text("Editar")};TextButton(onClick={resetForm();deleting=songs.find{it.title==song.title}?:song}){Text("Excluir")}};if(song.notes.isNotBlank())Text("Ensaio: "+song.notes);if(song.youtube.isNotBlank())YouTubeLesson(song.youtube)}
        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
         OutlinedButton(onClick={shift=(shift+11)%12}){Text("Tom −")}
         Text(transposeNote(song.key,shift),fontWeight=FontWeight.Bold)
@@ -1005,3 +1005,45 @@ fun UpdateCheckButton(){
  if(available)TextButton(onClick={try{context.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/timachado/vasos-de-bencao-android/releases/latest")))}catch(e:Exception){message="Não foi possível abrir a página de atualização."}}){Text("Abrir versão oficial")}
 }
 
+
+@Composable
+private fun YouTubeLesson(link:String){
+ val context=LocalContext.current
+ val id=remember(link){runCatching{
+  val u=android.net.Uri.parse(link)
+  if(u.scheme!="https")null else when(u.host){
+   "youtu.be"->u.pathSegments.firstOrNull()
+   "youtube.com","www.youtube.com","m.youtube.com"->if(u.pathSegments.firstOrNull() in listOf("shorts","embed","live"))u.pathSegments.getOrNull(1) else u.getQueryParameter("v")
+   else->null
+  }?.takeIf{Regex("^[A-Za-z0-9_-]{11}$").matches(it)}
+ }.getOrNull()}
+ var playing by remember(link){mutableStateOf(false)}
+ if(id!=null){
+  OutlinedButton(onClick={playing=!playing}){Text(if(playing)"Fechar vídeo" else "Assistir no aplicativo")}
+  if(playing){
+   val lifecycle=androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+   val view=remember(id){android.webkit.WebView(context).apply{
+    settings.javaScriptEnabled=true
+    settings.domStorageEnabled=true
+    settings.allowFileAccess=false
+    settings.allowContentAccess=false
+    settings.mediaPlaybackRequiresUserGesture=true
+    webViewClient=object:android.webkit.WebViewClient(){
+     override fun shouldOverrideUrlLoading(view:android.webkit.WebView,request:android.webkit.WebResourceRequest):Boolean{
+      if(!request.isForMainFrame)return false
+      val u=request.url
+      return !(u.scheme=="https"&&u.host=="www.youtube.com"&&u.path=="/embed/"+id)
+     }
+    }
+    loadDataWithBaseURL("https://br.com.timachado.vasos/", "<html><head><meta name='viewport' content='width=device-width, initial-scale=1'></head><body style='margin:0;background:black'><iframe width='100%' height='100%' src='https://www.youtube.com/embed/"+id+"?playsinline=1' allow='encrypted-media; fullscreen' referrerpolicy='strict-origin-when-cross-origin' frameborder='0'></iframe></body></html>", "text/html","UTF-8",null)
+   }}
+   DisposableEffect(view,lifecycle){
+    val observer=androidx.lifecycle.LifecycleEventObserver{_,event->if(event==androidx.lifecycle.Lifecycle.Event.ON_STOP)view.onPause() else if(event==androidx.lifecycle.Lifecycle.Event.ON_START)view.onResume()}
+    lifecycle.addObserver(observer)
+    onDispose{lifecycle.removeObserver(observer);view.stopLoading();view.destroy()}
+   }
+   androidx.compose.ui.viewinterop.AndroidView(factory={view},modifier=Modifier.fillMaxWidth().aspectRatio(16f/9f))
+  }
+ }
+ TextButton(onClick={runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(link)))}}){Text("Abrir no YouTube")}
+}
