@@ -61,6 +61,20 @@ object Cloud {
   if(roles.length()!=1)throw AccessRevokedException()
   return CloudSession(access,o.getString("refresh_token"),roles.getJSONObject(0).getString("role"),System.currentTimeMillis()+o.optLong("expires_in",3600)*1000,o.getJSONObject("user").getString("id"),o.getJSONObject("user").optJSONObject("user_metadata")?.let{it.optString("full_name").ifBlank{it.optString("name")}}.orEmpty().take(80),o.getJSONObject("user").optJSONObject("user_metadata")?.optString("avatar_url").orEmpty())
  }
+ suspend fun favorites(session:CloudSession):Set<String>{
+  val result=mutableSetOf<String>()
+  var offset=0
+  while(true){
+   val a=JSONArray(request("/rest/v1/personal_favorites?select=song_title&order=song_title&limit=500&offset="+offset,token=session.access))
+   for(i in 0 until a.length())result.add(a.getJSONObject(i).getString("song_title"))
+   if(a.length()<500)return result
+   offset+=a.length()
+  }
+ }
+ suspend fun favorite(session:CloudSession,title:String,enabled:Boolean){
+  if(enabled)request("/rest/v1/personal_favorites","POST",session.access,JSONObject().put("song_title",title),"resolution=ignore-duplicates,return=minimal")
+  else request("/rest/v1/personal_favorites?song_title=eq."+android.net.Uri.encode("\""+title.replace("\\","\\\\").replace("\"","\\\"")+"\""),"DELETE",session.access)
+ }
  suspend fun catalog(session:CloudSession):CloudCatalog{
   val a=JSONArray(request("/rest/v1/catalog?id=eq.1&select=revision,songs,repertories",token=session.access))
   if(a.length()!=1){
