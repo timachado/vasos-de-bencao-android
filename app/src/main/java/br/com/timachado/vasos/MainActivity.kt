@@ -516,17 +516,26 @@ fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(
    importScope.launch{
     try{
      val value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+      val isPdf=importContext.contentResolver.getType(uri)=="application/pdf"
       importContext.contentResolver.openInputStream(uri)?.use{input->
        val output=java.io.ByteArrayOutputStream()
        val buffer=ByteArray(8192)
-       while(true){val count=input.read(buffer);if(count<0)break;if(output.size()+count>262144)throw IllegalArgumentException("Arquivo maior que 256 KB.");output.write(buffer,0,count)}
+       while(true){val count=input.read(buffer);if(count<0)break;if(output.size()+count>(if(isPdf) 10485760 else 262144))throw IllegalArgumentException("Arquivo acima do limite.");output.write(buffer,0,count)}
+       if(isPdf){
+        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(importContext.applicationContext)
+        com.tom_roush.pdfbox.pdmodel.PDDocument.load(output.toByteArray()).use{doc->
+         require(doc.numberOfPages in 1..100){"PDF deve ter até 100 páginas."}
+         com.tom_roush.pdfbox.text.PDFTextStripper().apply{sortByPosition=true}.getText(doc).also{require(it.length<=262144){"Texto acima do limite."}}
+        }
+       }else{
        val decoder=Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
        decoder.decode(java.nio.ByteBuffer.wrap(output.toByteArray())).toString().removePrefix("\uFEFF").replace("\r\n","\n").replace("\r","\n")
+       }
       }?:throw IllegalArgumentException("Não foi possível abrir o arquivo.")
      }
      if(value.isBlank()||value.contains('\u0000'))throw IllegalArgumentException("O arquivo não contém texto válido.")
      if(lyrics.isBlank())lyrics=value else importedText=value
-    }catch(e:CancellationException){throw e}catch(e:Exception){importError="Não foi possível importar. Use um TXT em UTF-8 de até 256 KB."}finally{importing=false}
+    }catch(e:CancellationException){throw e}catch(e:Exception){importError="Não foi possível importar. Use TXT UTF-8 até 256 KB ou PDF com texto selecionável até 10 MB e 100 páginas."}finally{importing=false}
    }
   }
  }
@@ -543,7 +552,7 @@ fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(
  Text("Categoria")
  LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){items(7){i->val c=categories[i];FilterChip(enabled=!busy,selected=category==c,onClick={category=c},label={Text(c)})}}
  Text("Use [C], [Am] ou [G/B] para inserir cifras. Cadastre letras que o grupo tenha autorização para usar.",style=MaterialTheme.typography.bodySmall)
- OutlinedButton(enabled=!busy&&!importing,onClick={picker.launch(arrayOf("text/plain"))},modifier=Modifier.fillMaxWidth()){Text(if(importing)"Importando..." else "Importar letra de arquivo TXT")}
+ OutlinedButton(enabled=!busy&&!importing,onClick={picker.launch(arrayOf("text/plain","application/pdf"))},modifier=Modifier.fillMaxWidth()){Text(if(importing)"Importando..." else "Importar letra de TXT ou PDF")}
  if(importError.isNotBlank())Text(importError,color=MaterialTheme.colorScheme.error)
  OutlinedTextField(lyrics,{lyrics=it},enabled=!busy&&!importing,modifier=Modifier.fillMaxWidth(),label={Text("Letra e cifras [C]")},minLines=4)
  OutlinedTextField(youtube,{youtube=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Link HTTPS do YouTube")})
