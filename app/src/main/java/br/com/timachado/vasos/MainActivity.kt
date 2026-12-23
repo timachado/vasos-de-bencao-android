@@ -53,8 +53,27 @@ import androidx.compose.ui.unit.sp
 data class Song(val title:String,val artist:String,val key:String,val category:String,val lyrics:String,val youtube:String="",val notes:String="")
 
 class MainActivity: ComponentActivity() {
+ private var incomingFiles by mutableStateOf<List<android.net.Uri>>(emptyList())
+ private fun receiveFiles(intent:Intent?){
+  if(intent==null)return
+  val uris=when(intent.action){
+   Intent.ACTION_VIEW->listOfNotNull(intent.data)
+   Intent.ACTION_SEND,Intent.ACTION_SEND_MULTIPLE->{
+    val clip=intent.clipData
+    if(clip!=null)(0 until minOf(clip.itemCount,50)).mapNotNull{clip.getItemAt(it).uri}
+    else if(intent.action==Intent.ACTION_SEND)listOfNotNull(intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM))
+    else intent.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM).orEmpty().take(50)
+   }
+   else->emptyList()
+  }.filter{it.scheme=="content"}.distinct()
+  if(uris.isNotEmpty())incomingFiles=uris
+ }
+ override fun onNewIntent(intent:Intent){
+  super.onNewIntent(intent);setIntent(intent);receiveFiles(intent)
+ }
  override fun onCreate(savedInstanceState:Bundle?) {
   super.onCreate(savedInstanceState)
+  receiveFiles(intent)
   val vault=SessionVault(this)
   val prefs=getSharedPreferences("vasos",MODE_PRIVATE)
   val defaults=emptyList<Song>()
@@ -298,6 +317,8 @@ class MainActivity: ComponentActivity() {
    var foldersOpen by remember{mutableStateOf(false)}
    val folderStore=remember(favoriteOwner){getSharedPreferences("song_folders_"+favoriteOwner,MODE_PRIVATE)}
    val folders=remember(folderStore,foldersRevision){folderStore.all.keys.sorted()}
+   fun associateFolder(titles:List<String>){folderFilter?.let{n->folderStore.edit().putStringSet(n,folderStore.getStringSet(n,emptySet()).orEmpty()+titles).apply();foldersRevision++}}
+   fun replaceFolderTitle(old:String,new:String?){val edit=folderStore.edit();folderStore.all.keys.forEach{n->val members=folderStore.getStringSet(n,emptySet()).orEmpty();if(old in members)edit.putStringSet(n,(members-old)+listOfNotNull(new))};edit.apply();foldersRevision++}
    val folderSongs=remember(folderStore,foldersRevision,folderFilter){folderFilter?.let{folderStore.getStringSet(it,emptySet())?.toSet().orEmpty()}}
    var search by rememberSaveable { mutableStateOf("") }
    var selected by remember { mutableStateOf<Song?>(null) }
@@ -422,11 +443,13 @@ class MainActivity: ComponentActivity() {
      val uri=android.net.Uri.parse("https://www.youtube.com/results?search_query="+android.net.Uri.encode(query))
      runCatching{startActivity(Intent(Intent.ACTION_VIEW,uri))}.onFailure{status="Não foi possível abrir o YouTube."}
     },onManual={if(canEdit){resetForm();editing=null;newSongSeed=null;discovery=false;editor=true}})
-    if(bulkImport&&leader) BulkImportDialog(songs,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,onDismiss={if(!busy)bulkImport=false},onSave={items->publish(songs+items,sets){bulkImport=false}})
+    if(incomingFiles.isNotEmpty()&&!bulkImport&&!formOpen&&!busy) AlertDialog(onDismissRequest={incomingFiles=emptyList()},title={Text("Abrir no Vasos de Bênção")},text={Text(if(leader)"Importar os arquivos selecionados para revisão?" else "Entre com uma conta de líder para importar os arquivos no catálogo.")},confirmButton={TextButton(onClick={if(leader){resetForm();bulkImport=true}else loginDialog=true}){Text(if(leader)"Importar" else "Entrar")}},dismissButton={TextButton(onClick={incomingFiles=emptyList()}){Text("Cancelar")}})
+    if(bulkImport&&leader) BulkImportDialog(songs,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,onDismiss={if(!busy){bulkImport=false;incomingFiles=emptyList()}},onSave={items->publish(songs+items,sets){associateFolder(items.map{it.title});bulkImport=false;incomingFiles=emptyList()}},initialFiles=incomingFiles)
     if(editor&&leader) SongEditor(editing,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,onDismiss={if(!busy){editor=false;newSongSeed=null;formError=""}},onSave={item->
      val old=editing
      val updatedSets=if(old!=null&&old.title!=item.title)updateSetReferences(sets,old.title,item.title) else sets
      publish(songs.filter{it.title!=old?.title}+item,updatedSets){
+      if(old==null)associateFolder(listOf(item.title)) else if(old.title!=item.title)replaceFolderTitle(old.title,item.title)
       if(old!=null&&old.title in favorites){changeFavorites(favorites-old.title+item.title)}
       selected=if(old!=null)item else null
       if(old!=null){openedSet=null;entryIndex=-1}
@@ -437,7 +460,7 @@ class MainActivity: ComponentActivity() {
      val occurrences=sets.sumOf{set->set.entries.count{it.first==item.title}}
      AlertDialog(onDismissRequest={if(!busy)deleting=null},title={Text("Excluir música?")},text={Column{Text(item.title);if(occurrences>0)Text("Ela também será removida de "+occurrences+" posições nos repertórios.");if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error);if(needsReload)TextButton(enabled=!busy,onClick={reloadDraft()}){Text("Atualizar catálogo")}}},confirmButton={TextButton(enabled=canEdit&&!needsReload&&!draftConflict,onClick={
       publish(songs.filter{it.title!=item.title},updateSetReferences(sets,item.title,null)){
-       changeFavorites(favorites-item.title);selected=null;deleting=null
+       replaceFolderTitle(item.title,null);changeFavorites(favorites-item.title);selected=null;deleting=null
       }
      }){Text(if(busy)"Excluindo..." else "Excluir")}},dismissButton={TextButton(enabled=!busy,onClick={deleting=null}){Text("Cancelar")}})
     }
@@ -591,7 +614,7 @@ class MainActivity: ComponentActivity() {
          LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){items(folders.size+1){i->val name=folders.getOrNull(i-1);FilterChip(selected=folderFilter==name,onClick={folderFilter=name},label={Text(name?:"Todas as pastas")})}}
          if(foldersOpen) SongFoldersDialog(folderStore,songs,onChanged={foldersRevision++;if(folderFilter !in folderStore.all.keys)folderFilter=null},onDismiss={foldersOpen=false})
         }
-        val results=remember(songs,category,tab,favorites,search,folderSongs){sortedSongs(songs.filter{(tab!="Músicas"||folderSongs==null||it.title in folderSongs)&&(category=="Todas"||it.category==category)&&(tab!="Favoritas"||it.title in favorites)&&matchesSearch(it,search)})}
+        val results=remember(songs,category,tab,favorites,search,folderSongs){sortedSongs(songs.filter{(search.isNotBlank()||tab!="Músicas"||folderSongs==null||it.title in folderSongs)&&(search.isNotBlank()||category=="Todas"||it.category==category)&&(tab!="Favoritas"||it.title in favorites)&&matchesSearch(it,search)})}
         var visibleCount by remember(category,tab,search,folderFilter){mutableStateOf(60)}
         if(results.isEmpty())Text(if(tab=="Favoritas"&&search.isBlank()&&category=="Todas")"Toque no coração de uma música para adicioná-la aqui." else "Nenhuma música encontrada.",color=MaterialTheme.colorScheme.onSurfaceVariant)
         else Text("${results.size} "+if(results.size==1)"música" else "músicas",color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
@@ -1156,7 +1179,7 @@ private fun YouTubeSearchDialog(query:String,onDismiss:()->Unit,onPick:(String)-
 }
 
 @Composable
-fun BulkImportDialog(existing:List<Song>,busy:Boolean,error:String,allowSave:Boolean,onReload:(()->Unit)?,onDismiss:()->Unit,onSave:(List<Song>)->Unit){
+fun BulkImportDialog(existing:List<Song>,busy:Boolean,error:String,allowSave:Boolean,onReload:(()->Unit)?,onDismiss:()->Unit,onSave:(List<Song>)->Unit,initialFiles:List<android.net.Uri> = emptyList()){
  val context=LocalContext.current
  val scope=rememberCoroutineScope()
  var loading by remember{mutableStateOf(false)}
@@ -1198,6 +1221,7 @@ fun BulkImportDialog(existing:List<Song>,busy:Boolean,error:String,allowSave:Boo
    }catch(e:CancellationException){throw e}catch(e:Exception){report="Não foi possível ler a seleção."}finally{loading=false}
   }
  }
+ LaunchedEffect(initialFiles){if(initialFiles.isNotEmpty())read{initialFiles}}
  val files=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()){uris->if(uris.isNotEmpty())read{uris}}
  val folder=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()){tree->if(tree!=null)read{
   val parent=android.provider.DocumentsContract.getTreeDocumentId(tree)
@@ -1235,7 +1259,7 @@ fun SongFoldersDialog(store:android.content.SharedPreferences,songs:List<Song>,o
  fun refresh(){names=store.all.keys.sorted();onChanged()}
  AlertDialog(onDismissRequest=onDismiss,title={Text("Minhas pastas")},text={
  Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
- Text("Coleções pessoais neste aparelho. O catálogo compartilhado não será alterado.")
+ Text("Selecione as músicas que deseja incluir. As pastas são pessoais e não alteram o catálogo compartilhado.")
  names.forEach{n->TextButton(onClick={selected=n;name=n;chosen=store.getStringSet(n,emptySet())!!.toSet();search=""}){Text(n)}}
  TextButton(onClick={selected=null;name="";chosen=emptySet();search=""}){Text("Nova pasta")}
  OutlinedTextField(name,{name=it.take(80)},label={Text("Nome da pasta")})
