@@ -361,7 +361,7 @@ class MainActivity: ComponentActivity() {
      sessionProvider={val active=session?:throw AccessRevokedException();validSession(active)},
      onDismiss={accessDialog=false}
     )
-    if(setEditor&&leader) SetEditor(currentSet,songs,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,onDismiss={if(!busy){setEditor=false;formError=""}},onSave={v->publish(songs,sets.filter{it.id!=v.id}+v){setEditor=false}})
+    if(setEditor&&leader) SetEditor(currentSet,songs,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,onDismiss={if(!busy){setEditor=false;formError=""}},onSave={v->publish(songs,sets.filter{it.id!=v.id}+v){runCatching{MeetingReminder.reconcile(backupContext,sets.filter{it.id!=v.id}+v)};setEditor=false}})
     if(editor&&leader) SongEditor(editing,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,onDismiss={if(!busy){editor=false;formError=""}},onSave={item->
      val old=editing
      val updatedSets=if(old!=null&&old.title!=item.title)updateSetReferences(sets,old.title,item.title) else sets
@@ -380,7 +380,7 @@ class MainActivity: ComponentActivity() {
       }
      }){Text(if(busy)"Excluindo..." else "Excluir")}},dismissButton={TextButton(enabled=!busy,onClick={deleting=null}){Text("Cancelar")}})
     }
-    deletingSet?.let{set->AlertDialog(onDismissRequest={if(!busy)deletingSet=null},title={Text("Excluir repertório?")},text={Column{Text(set.title);if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error);if(needsReload)TextButton(enabled=!busy,onClick={reloadDraft()}){Text("Atualizar catálogo")}}},confirmButton={TextButton(enabled=canEdit&&!needsReload&&!draftConflict,onClick={publish(songs,sets.filter{it.id!=set.id}){deletingSet=null}}){Text(if(busy)"Excluindo..." else "Excluir")}},dismissButton={TextButton(enabled=!busy,onClick={deletingSet=null}){Text("Cancelar")}})}
+    deletingSet?.let{set->AlertDialog(onDismissRequest={if(!busy)deletingSet=null},title={Text("Excluir repertório?")},text={Column{Text(set.title);if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error);if(needsReload)TextButton(enabled=!busy,onClick={reloadDraft()}){Text("Atualizar catálogo")}}},confirmButton={TextButton(enabled=canEdit&&!needsReload&&!draftConflict,onClick={publish(songs,sets.filter{it.id!=set.id}){runCatching{MeetingReminder.cancel(backupContext,set.id)};deletingSet=null}}){Text(if(busy)"Excluindo..." else "Excluir")}},dismissButton={TextButton(enabled=!busy,onClick={deletingSet=null}){Text("Cancelar")}})}
     var confirmExit by remember { mutableStateOf(false) }
      BackHandler(!formOpen&&!confirmExit){
       when {
@@ -484,6 +484,8 @@ class MainActivity: ComponentActivity() {
            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
             if(canEdit) TextButton(onClick={resetForm();currentSet=set;setEditor=true}){Text("Editar")}
             if(canEdit) TextButton(onClick={resetForm();deletingSet=set}){Text("Excluir")}
+           }
+           Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
             TextButton(onClick={startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,set.title+" — "+formatDate(set.date)+"\n"+set.entries.mapIndexed{i,e->"${i+1}. ${e.first} — ${e.second}"}.joinToString("\n"))},"Compartilhar repertório"))}){Text("Compartilhar")}
             TextButton(enabled=!busy,onClick={pdfSet=set;pdfPicker.launch("Vasos-repertorio-"+set.date+".pdf")}){Text("PDF")}
             TextButton(onClick={
@@ -501,6 +503,8 @@ class MainActivity: ComponentActivity() {
               startActivity(event)
              }catch(e:Exception){status="Não foi possível abrir o calendário do celular."}
             }){Text("Agenda")}
+           }
+           Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
             TextButton(onClick={
              if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
               reminderSet=set;reminderPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
