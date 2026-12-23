@@ -84,6 +84,7 @@ class MainActivity: ComponentActivity() {
    fun clearGroupAccess(reason:String){
     vault.clear();session=null;revision=-1;accessDialog=false;status=reason
     prefs.edit().remove("songs_v1").remove("sets_v1").apply()
+    runCatching{MeetingReminder.reconcile(this@MainActivity,emptyList())}
     songs=defaults;sets=emptyList();switchFavorites("demo")
    }
    fun signOut(){
@@ -101,7 +102,7 @@ class MainActivity: ComponentActivity() {
    var reminderSet by remember { mutableStateOf<WorshipSet?>(null) }
    val reminderPermission=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){granted->
     val target=reminderSet;reminderSet=null
-    status=if(granted&&target!=null&&runCatching{MeetingReminder.schedule(backupContext,target)}.getOrDefault(false))"Lembrete agendado para aproximadamente 8h." else "Lembrete não agendado."
+    status=if(granted&&target!=null&&session!=null&&sets.any{it.id==target.id&&it.date==target.date}&&runCatching{MeetingReminder.schedule(backupContext,target)}.getOrDefault(false))"Lembrete agendado para aproximadamente 8h." else "Lembrete não agendado."
    }
    var pdfSet by remember { mutableStateOf<WorshipSet?>(null) }
    val pdfPicker=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/pdf")){uri->
@@ -146,6 +147,7 @@ class MainActivity: ComponentActivity() {
     if(!prefs.getBoolean("cloud_cache_initialized",false)){prefs.edit().putString("pre_cloud_songs",prefs.getString("songs_v1",null)).putString("pre_cloud_sets",prefs.getString("sets_v1",null)).putBoolean("cloud_cache_initialized",true).commit()}
     prefs.edit().putString("songs_v1",c.songs.toString()).putString("sets_v1",c.repertories.toString()).apply()
     songs=loadSongs(prefs,defaults);sets=loadSets(prefs);revision=c.revision
+    runCatching{MeetingReminder.reconcile(backupContext,sets)}
    }
    suspend fun validSession(active:CloudSession):CloudSession{if(System.currentTimeMillis()<active.expiresAt-60000)return active;val renewed=Cloud.refresh(active);session=renewed;switchFavorites(renewed.userId);runCatching{vault.save(renewed.refresh)};return renewed}
    fun googleLogin(){
