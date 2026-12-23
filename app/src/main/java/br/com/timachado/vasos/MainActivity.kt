@@ -893,10 +893,7 @@ fun LocalProfileDialog(userId:String,googleName:String,googleAvatar:String,onDis
    };changed=true;error=""
   }catch(e:CancellationException){throw e}catch(e:Exception){error="Não foi possível abrir a foto."}finally{busy=false}}}
  }
- AlertDialog(onDismissRequest={if(!busy)onDismiss()},title={Text("Meu perfil")},text={
-  Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
-   image?.let{bitmap->Image(bitmap.asImageBitmap(),contentDescription="Foto de perfil",modifier=Modifier.size(96.dp).clip(CircleShape),contentScale=androidx.compose.ui.layout.ContentScale.Crop)}
-   if(googleAvatar.isNotBlank()) OutlinedButton(enabled=!busy,onClick={
+   fun importGooglePhoto(){
     busy=true;scope.launch{try{
      image=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
       val uri=java.net.URI(googleAvatar)
@@ -915,7 +912,12 @@ fun LocalProfileDialog(userId:String,googleName:String,googleAvatar:String,onDis
       }finally{conn.disconnect()}
      };changed=true;error=""
     }catch(e:CancellationException){throw e}catch(e:Exception){error="Não foi possível carregar a foto do Google."}finally{busy=false}}
-   }){Text("Usar foto do Google")}
+   }
+   LaunchedEffect(userId,googleAvatar){if(googleAvatar.isNotBlank()&&image==null&&!prefs.getBoolean("photo_custom_"+userId,false)&&!busy)importGooglePhoto()}
+ AlertDialog(onDismissRequest={if(!busy)onDismiss()},title={Text("Meu perfil")},text={
+  Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
+   image?.let{bitmap->Image(bitmap.asImageBitmap(),contentDescription="Foto de perfil",modifier=Modifier.size(96.dp).clip(CircleShape),contentScale=androidx.compose.ui.layout.ContentScale.Crop)}
+   if(googleAvatar.isNotBlank()) OutlinedButton(enabled=!busy,onClick={importGooglePhoto()}){Text("Usar foto do Google")}
    OutlinedButton(enabled=!busy,onClick={picker.launch("image/*")}){Text("Escolher foto")}
    if(image!=null)TextButton(enabled=!busy,onClick={image=null;changed=true}){Text("Remover foto")}
    OutlinedTextField(name,{name=it.take(80)},label={Text("Seu nome")},singleLine=true,enabled=!busy)
@@ -925,7 +927,7 @@ fun LocalProfileDialog(userId:String,googleName:String,googleAvatar:String,onDis
  },confirmButton={TextButton(enabled=!busy,onClick={busy=true;scope.launch{try{
   kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
    if(changed){val bitmap=image;if(bitmap==null)file.delete() else file.outputStream().use{check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,85,it))}}
-   check(prefs.edit().putString(key,name.trim()).commit())
+   check(prefs.edit().putString(key,name.trim()).apply{if(changed)putBoolean("photo_custom_"+userId,true)}.commit())
   };onDismiss()
  }catch(e:CancellationException){throw e}catch(e:Exception){error="Não foi possível salvar o perfil."}finally{busy=false}}}){Text("Salvar")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Cancelar")}})
 }
