@@ -80,6 +80,12 @@ class MainActivity: ComponentActivity() {
   setContent {
    var songs by remember { mutableStateOf(loadSongs(prefs,defaults)) }
    var sets by remember { mutableStateOf(loadSets(prefs)) }
+   val personalStore=getSharedPreferences("personal_hymns_v1",MODE_PRIVATE)
+   var personalSongs by remember{mutableStateOf(loadSongs(personalStore,emptyList()))}
+   var personalSets by remember{mutableStateOf(loadSets(personalStore))}
+   var personalFavorites by remember{mutableStateOf(personalStore.getStringSet("favorites",emptySet()).orEmpty().toSet())}
+   var personal by rememberSaveable{mutableStateOf(prefs.getBoolean("personal_view",songs.isEmpty()&&prefs.getString("favorite_owner","demo")=="demo"))}
+   LaunchedEffect(personal){prefs.edit().putBoolean("personal_view",personal).apply()}
    val scope=rememberCoroutineScope()
    var session by remember { mutableStateOf<CloudSession?>(null) }
    var revision by remember { mutableStateOf(-1L) }
@@ -118,7 +124,7 @@ class MainActivity: ComponentActivity() {
     vault.clear();session=null;revision=-1;accessDialog=false;status=reason
     prefs.edit().remove("songs_v1").remove("sets_v1").apply()
     runCatching{MeetingReminder.reconcile(this@MainActivity,emptyList())}
-    songs=defaults;sets=emptyList();switchFavorites("demo")
+    songs=defaults;sets=emptyList();switchFavorites("demo");personal=true
    }
    fun signOut(){
     val active=session
@@ -130,6 +136,7 @@ class MainActivity: ComponentActivity() {
    var draftConflict by remember { mutableStateOf(false) }
    val leader=session?.role=="leader" && revision>=0
    val canEdit=leader && !busy
+   val canChange=personal||canEdit
    var backupStatus by remember { mutableStateOf("") }
    val backupContext=LocalContext.current
    var reminderSet by remember { mutableStateOf<WorshipSet?>(null) }
@@ -201,7 +208,7 @@ class MainActivity: ComponentActivity() {
       val active=Cloud.finishGoogleLogin(Cloud.googleIdentity(token,nonce))
       val c=Cloud.catalog(active)
       switchFavorites(active.userId);acceptCatalog(c);session=active;runCatching{vault.save(active.refresh)}
-      status="Catálogo atualizado";loginDialog=false;settingsDialog=false
+      status="Catálogo atualizado";loginDialog=false;settingsDialog=false;personal=false
      }catch(e:CancellationException){throw e}catch(e:AccessRevokedException){status="Seu acesso ao grupo não está disponível. Fale com o responsável pelo grupo."}catch(e:androidx.credentials.exceptions.GetCredentialCancellationException){status="A seleção da conta Google não foi concluída. Tente novamente."}catch(e:androidx.credentials.exceptions.NoCredentialException){status="Nenhuma conta Google disponível. Confira sua conta e os serviços Google Play."}catch(e:Exception){status="Não foi possível entrar com Google. Verifique sua conexão e tente novamente."}finally{busy=false}
     }
    }
@@ -214,7 +221,13 @@ class MainActivity: ComponentActivity() {
      val a=org.json.JSONArray();newSongs.forEach{a.put(org.json.JSONObject().put("title",it.title).put("artist",it.artist).put("key",it.key).put("category",it.category).put("lyrics",it.lyrics).put("youtube",it.youtube).put("notes",it.notes))}
      val b=org.json.JSONArray();newSets.forEach{v->val e=org.json.JSONArray();v.entries.forEach{e.put(org.json.JSONArray().put(it.first).put(it.second))};b.put(org.json.JSONObject().put("id",v.id).put("title",v.title).put("date",v.date).put("entries",e))}
      acceptCatalog(Cloud.publish(validSession(active),revision,a,b));status="Alterações publicadas";onSuccess()
-    }catch(e:CancellationException){throw e}catch(e:AccessRevokedException){clearGroupAccess(e.message.orEmpty());editor=false;setEditor=false;deleting=null;deletingSet=null}catch(e:CatalogConflictException){needsReload=true;formError=e.message.orEmpty();status="Catálogo alterado em outro aparelho"}catch(e:Exception){formError=e.message?:"Falha ao publicar. Tente novamente.";status="Alterações ainda não publicadas"}finally{busy=false}}
+    }catch(e:CancellationException){throw e}catch(e:AccessRevokedException){clearGroupAccess(e.message.orEmpty());editor=false;setEditor=false;bulkImport=false;deleting=null;deletingSet=null}catch(e:CatalogConflictException){needsReload=true;formError=e.message.orEmpty();status="Catálogo alterado em outro aparelho"}catch(e:Exception){formError=e.message?:"Falha ao publicar. Tente novamente.";status="Alterações ainda não publicadas"}finally{busy=false}}
+   }
+   fun saveView(newSongs:List<Song>,newSets:List<WorshipSet>,onSuccess:()->Unit){
+    if(personal){
+     storeSongs(personalStore,newSongs);storeSets(personalStore,newSets)
+     personalSongs=newSongs;personalSets=newSets;onSuccess()
+    }else publish(newSongs,newSets,onSuccess)
    }
    fun resetForm(){formError="";needsReload=false;draftConflict=false}
    val restorePicker=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()){uri->
@@ -312,15 +325,19 @@ class MainActivity: ComponentActivity() {
    var dark by remember { mutableStateOf(prefs.getBoolean("dark",systemDark)) }
    var category by rememberSaveable { mutableStateOf("Todas") }
    var tab by rememberSaveable { mutableStateOf("Início") }
-   var folderFilter by remember(favoriteOwner){mutableStateOf<String?>(null)}
+   var folderFilter by remember(favoriteOwner,personal){mutableStateOf<String?>(null)}
    var foldersRevision by remember{mutableStateOf(0)}
    var foldersOpen by remember{mutableStateOf(false)}
-   var folderEditName by remember(favoriteOwner){mutableStateOf<String?>(null)}
-   val folderStore=remember(favoriteOwner){getSharedPreferences("song_folders_"+favoriteOwner,MODE_PRIVATE)}
+   var folderEditName by remember(favoriteOwner,personal){mutableStateOf<String?>(null)}
+   val folderStore=remember(favoriteOwner,personal){getSharedPreferences("song_folders_"+(if(personal)"demo" else favoriteOwner),MODE_PRIVATE)}
    val folders=remember(folderStore,foldersRevision){folderStore.all.keys.sorted()}
    fun associateFolder(titles:List<String>,destination:String?=folderFilter){destination?.trim()?.takeIf{it.isNotEmpty()}?.let{n->folderStore.edit().putStringSet(n,folderStore.getStringSet(n,emptySet()).orEmpty()+titles).apply();foldersRevision++}}
    fun replaceFolderTitle(old:String,new:String?){val edit=folderStore.edit();folderStore.all.keys.forEach{n->val members=folderStore.getStringSet(n,emptySet()).orEmpty();if(old in members)edit.putStringSet(n,(members-old)+listOfNotNull(new))};edit.apply();foldersRevision++}
-   val catalogTitles=remember(songs){songs.map{it.title}}
+   val viewSongs=if(personal)personalSongs else songs
+   val viewSets=if(personal)personalSets else sets
+   val viewFavorites=if(personal)personalFavorites else favorites
+   fun changeViewFavorites(next:Set<String>){if(personal){personalFavorites=next;personalStore.edit().putStringSet("favorites",next).apply()}else changeFavorites(next)}
+   val catalogTitles=remember(viewSongs){viewSongs.map{it.title}}
    val folderMembership=remember(folderStore,foldersRevision,catalogTitles){folders.associateWith{resolveFolderTitles(folderStore.getStringSet(it,emptySet()).orEmpty(),catalogTitles)}}
    val folderSongs=folderFilter?.let{folderMembership[it].orEmpty()}
    var search by rememberSaveable { mutableStateOf("") }
@@ -340,9 +357,9 @@ class MainActivity: ComponentActivity() {
    LaunchedEffect(session!=null){
     while(session!=null){delay(60000);if(!busy&&session!=null&&!pauseRefresh)sync()}
    }
-   LaunchedEffect(songs,stage,formOpen){
+   LaunchedEffect(viewSongs,stage,formOpen){
     if(!offlineMode&&!stage&&!formOpen)selected?.let{old->
-     val newest=songs.find{it.title==old.title}
+     val newest=viewSongs.find{it.title==old.title}
      if(newest!=old)selected=newest
     }
    }
@@ -351,16 +368,16 @@ class MainActivity: ComponentActivity() {
    fun openSong(item:Song){offlineMode=false;openedSet=null;entryIndex=-1;shift=0;selected=item;auto=false;stage=false}
    fun openEntry(set:WorshipSet,index:Int){
     val entry=set.entries.getOrNull(index)?:return
-    val item=songs.find{it.title==entry.first}?:return
-    offlineMode=false;openedSet=set;entryIndex=index;shift=shiftBetween(item.key,entry.second);selected=item;auto=false
+    val item=viewSongs.find{it.title==entry.first}?:return
+    offlineMode=false;openedSet=set;entryIndex=index;shift=if(item.key.isBlank()||entry.second.isBlank())0 else shiftBetween(item.key,entry.second);selected=item;auto=false
    }
    fun stepEntry(direction:Int){
     val set=openedSet?:return
     val range=if(direction>0) (entryIndex+1)..set.entries.lastIndex else (entryIndex-1) downTo 0
-    range.firstOrNull{index->songs.any{it.title==set.entries[index].first}}?.let{openEntry(set,it)}
+    range.firstOrNull{index->viewSongs.any{it.title==set.entries[index].first}}?.let{openEntry(set,it)}
    }
-   val prevEntry=openedSet?.entries?.take(entryIndex.coerceAtLeast(0))?.any{e->songs.any{it.title==e.first}}==true
-   val nextEntry=openedSet?.entries?.drop(entryIndex+1)?.any{e->songs.any{it.title==e.first}}==true
+   val prevEntry=openedSet?.entries?.take(entryIndex.coerceAtLeast(0))?.any{e->viewSongs.any{it.title==e.first}}==true
+   val nextEntry=openedSet?.entries?.drop(entryIndex+1)?.any{e->viewSongs.any{it.title==e.first}}==true
    val homeScroll=rememberScrollState()
    val musicScroll=rememberScrollState()
    val setsScroll=rememberScrollState()
@@ -368,6 +385,8 @@ class MainActivity: ComponentActivity() {
    val listScroll=when(tab){"Músicas"->musicScroll;"Repertórios"->setsScroll;"Favoritas"->favoritesScroll;else->homeScroll}
    val scroll=rememberScrollState()
    fun openFolder(name:String?){offlineMode=false;folderFilter=name;category="Todas";search="";tab="Músicas";selected=null;scope.launch{musicScroll.scrollTo(0)}}
+   fun startSong(seed:Song?=null){if(!personal&&!canEdit)personal=true;resetForm();editing=null;newSongSeed=seed;editor=true;offlineMode=false}
+   fun switchCatalog(local:Boolean){if(personal!=local){personal=local;selected=null;openedSet=null;entryIndex=-1;folderFilter=null;category="Todas";search="";resetForm()}}
    fun openOfflineLibrary(){stage=false;offlineMode=true;tab="Músicas";selected=null;openedSet=null;entryIndex=-1;auto=false;countdown=0}
    fun openOfflineHymn(item:Song){offlineMode=true;openedSet=null;entryIndex=-1;shift=0;selected=item;auto=false;countdown=0;stage=false;scope.launch{scroll.scrollTo(0)}}
    val pixelsPerSecond=with(LocalDensity.current){speed.dp.toPx()}
@@ -415,7 +434,7 @@ class MainActivity: ComponentActivity() {
        if(code!=null){Cloud.activate(code,login,password);activated=true}
        val active=Cloud.login(login,password);val c=Cloud.catalog(active)
        switchFavorites(active.userId);acceptCatalog(c);session=active;runCatching{vault.save(active.refresh)}
-       status="Catálogo atualizado";loginDialog=false
+       status="Catálogo atualizado";loginDialog=false;personal=false
       }catch(e:CancellationException){throw e}catch(e:Exception){
        status=if(activated)"Conta criada. Escolha Entrar e use seu nome de usuário e senha." else e.message?:"Falha no acesso"
       }finally{busy=false}
@@ -429,7 +448,7 @@ class MainActivity: ComponentActivity() {
       session?.let{getSharedPreferences("profiles",MODE_PRIVATE).getString("name_"+it.userId,null).orEmpty().ifBlank{it.displayName}}?.takeIf{it.isNotBlank()}?.let{Text(it,style=MaterialTheme.typography.titleLarge)}
       OutlinedButton(onClick={settingsDialog=false;profileDialog=true}){Text("Editar meu perfil")}
      }
-     Text(if(session==null)"Visitante • modo offline" else if(session?.role=="leader")"Perfil: líder" else "Perfil: integrante")
+     Text(if(session==null)"Uso pessoal • sem login" else if(session?.role=="leader")"Perfil: líder" else "Perfil: integrante")
      Text(status,style=MaterialTheme.typography.bodySmall)
      Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Tema escuro");Switch(checked=dark,onCheckedChange={dark=it;prefs.edit().putBoolean("dark",it).apply()})}
      Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Mostrar cifras");Switch(checked=chords,onCheckedChange={chords=it})}
@@ -439,7 +458,11 @@ class MainActivity: ComponentActivity() {
      Slider(value=speed,onValueChange={speed=it},valueRange=12f..96f)
      OutlinedButton(onClick={settingsDialog=false;metronomeDialog=true}){Text("Metrônomo de ensaio")}
      if(session==null) Column{Button(enabled=!busy,onClick={settingsDialog=false;googleLogin()},modifier=Modifier.fillMaxWidth()){Text("Continuar com Google")};TextButton(enabled=!busy,onClick={settingsDialog=false;loginDialog=true}){Text("Acessar conta antiga")}}
-     else TextButton(enabled=!busy,onClick={settingsDialog=false;signOut()}){Text("Sair da conta")}
+     else Column{
+       OutlinedButton(enabled=!busy,onClick={sync()}){Text("Atualizar catálogo do grupo")}
+       if(leader)OutlinedButton(enabled=!busy,onClick={settingsDialog=false;accessDialog=true}){Text("Acessos do grupo")}
+       TextButton(enabled=!busy,onClick={settingsDialog=false;signOut()}){Text("Sair da conta")}
+      }
      if(leader){OutlinedButton(enabled=!busy,onClick={backupPicker.launch("Vasos-backup-"+java.time.LocalDate.now()+".json")}){Text("Exportar backup do catálogo")};OutlinedButton(enabled=canEdit,onClick={resetForm();restorePicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}){Text("Restaurar backup")};if(backupStatus.isNotBlank())Text(backupStatus,style=MaterialTheme.typography.bodySmall)}
      UpdateCheckButton()
      Text("Desenvolvido por T.I. Machado",style=MaterialTheme.typography.bodySmall)
@@ -448,49 +471,49 @@ class MainActivity: ComponentActivity() {
      sessionProvider={val active=session?:throw AccessRevokedException();validSession(active)},
      onDismiss={accessDialog=false}
     )
-    if(setEditor&&leader) SetEditor(currentSet,songs,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,onDismiss={if(!busy){setEditor=false;formError=""}},onSave={v->publish(songs,sets.filter{it.id!=v.id}+v){runCatching{MeetingReminder.reconcile(backupContext,sets.filter{it.id!=v.id}+v)};setEditor=false}})
-    if(discovery) OnlineMusicDialog(search,canEdit,songs.map{it.title},onDismiss={discovery=false},onAdd={item->
-     if(canEdit){resetForm();editing=null;newSongSeed=Song(item.title,item.artist,"","Adoração","");discovery=false;editor=true}
+    if(setEditor&&(personal||leader)) SetEditor(currentSet,viewSongs,!personal&&busy,formError,personal||(!needsReload&&!draftConflict),if(!personal&&needsReload){{reloadDraft()}}else null,onDismiss={if(personal||!busy){setEditor=false;formError=""}},onSave={v->saveView(viewSongs,viewSets.filter{it.id!=v.id}+v){if(!personal)runCatching{MeetingReminder.reconcile(backupContext,viewSets.filter{it.id!=v.id}+v)};setEditor=false}},allowUnknownKey=personal)
+    if(discovery) OnlineMusicDialog(search,true,viewSongs.map{it.title},onDismiss={discovery=false},onAdd={item->
+     discovery=false;startSong(Song(item.title,item.artist,"","Adoração",""))
     },onListen={query->
      val uri=android.net.Uri.parse("https://www.youtube.com/results?search_query="+android.net.Uri.encode(query))
      runCatching{startActivity(Intent(Intent.ACTION_VIEW,uri))}.onFailure{status="Não foi possível abrir o YouTube."}
-    },onManual={if(canEdit){resetForm();editing=null;newSongSeed=null;discovery=false;editor=true}})
-    if(incomingFiles.isNotEmpty()&&!bulkImport&&!formOpen&&!busy) AlertDialog(
+    },onManual={discovery=false;startSong()})
+    if(incomingFiles.isNotEmpty()&&!bulkImport&&!formOpen&&(!busy||personal)) AlertDialog(
       onDismissRequest={incomingFiles=emptyList()},title={Text("Abrir no Vasos de Bênção")},
       text={Text("Leia os arquivos do celular sem internet ou login."+if(leader)" Se desejar, também pode publicá-los no catálogo do grupo." else "")},
       confirmButton={TextButton(onClick={offlineLibrary.addFiles(incomingFiles,false);incomingFiles=emptyList();openOfflineLibrary()}){Text("Abrir para leitura")}},
-      dismissButton={Row{if(leader)TextButton(onClick={resetForm();bulkImport=true}){Text("Importar ao grupo")};TextButton(onClick={incomingFiles=emptyList()}){Text("Cancelar")}}})
-    if(bulkImport&&leader) BulkImportDialog(songs,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,
-      onDismiss={if(!busy){bulkImport=false;incomingFiles=emptyList()}},
+      dismissButton={Row{TextButton(onClick={if(!leader)personal=true;resetForm();bulkImport=true}){Text(if(leader&&!personal)"Importar ao grupo" else "Salvar no celular")};TextButton(onClick={incomingFiles=emptyList()}){Text("Cancelar")}}})
+    if(bulkImport&&(personal||leader)) BulkImportDialog(viewSongs,!personal&&busy,formError,personal||(!needsReload&&!draftConflict),if(!personal&&needsReload){{reloadDraft()}}else null,
+      onDismiss={if(personal||!busy){bulkImport=false;incomingFiles=emptyList()}},
       onSave={items,linked,destination->
        val finish:()->Unit={
         associateFolder(items.map{it.title}+linked,destination)
         bulkImport=false;incomingFiles=emptyList();openFolder(destination)
         status="Importação concluída • ${items.size} novos, ${linked.size} já cadastrados"
        }
-       if(items.isEmpty())finish() else publish(songs+items,sets,finish)
-      },initialFiles=incomingFiles,initialFolder=folderFilter)
-    if(editor&&leader) SongEditor(editing,busy,formError,!needsReload&&!draftConflict,if(needsReload){{reloadDraft()}}else null,onDismiss={if(!busy){editor=false;newSongSeed=null;formError=""}},onSave={item->
+       if(items.isEmpty())finish() else saveView(viewSongs+items,viewSets,finish)
+      },initialFiles=incomingFiles,initialFolder=folderFilter,allowUnknownKey=personal)
+    if(editor&&(personal||leader)) SongEditor(editing,!personal&&busy,formError,personal||(!needsReload&&!draftConflict),if(!personal&&needsReload){{reloadDraft()}}else null,onDismiss={if(personal||!busy){editor=false;newSongSeed=null;formError=""}},onSave={item->
      val old=editing
-     val updatedSets=if(old!=null&&old.title!=item.title)updateSetReferences(sets,old.title,item.title) else sets
-     publish(songs.filter{it.title!=old?.title}+item,updatedSets){
+     val updatedSets=if(old!=null&&old.title!=item.title)updateSetReferences(viewSets,old.title,item.title) else viewSets
+     saveView(viewSongs.filter{it.title!=old?.title}+item,updatedSets){
       if(old==null)associateFolder(listOf(item.title)) else if(old.title!=item.title)replaceFolderTitle(old.title,item.title)
-      if(old!=null&&old.title in favorites){changeFavorites(favorites-old.title+item.title)}
+      if(old!=null&&old.title in viewFavorites){changeViewFavorites(viewFavorites-old.title+item.title)}
       category="Todas";search="";if(old==null)tab="Músicas"
       openSong(item)
 
       editor=false;newSongSeed=null
      }
-    },existing=songs.map{it.title},seed=newSongSeed)
+    },existing=viewSongs.map{it.title},seed=newSongSeed,allowUnknownKey=personal)
     deleting?.let{item->
-     val occurrences=sets.sumOf{set->set.entries.count{it.first==item.title}}
-     AlertDialog(onDismissRequest={if(!busy)deleting=null},title={Text("Excluir música?")},text={Column{Text(item.title);if(occurrences>0)Text("Ela também será removida de "+occurrences+" posições nos repertórios.");if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error);if(needsReload)TextButton(enabled=!busy,onClick={reloadDraft()}){Text("Atualizar catálogo")}}},confirmButton={TextButton(enabled=canEdit&&!needsReload&&!draftConflict,onClick={
-      publish(songs.filter{it.title!=item.title},updateSetReferences(sets,item.title,null)){
-       replaceFolderTitle(item.title,null);changeFavorites(favorites-item.title);selected=null;deleting=null
+     val occurrences=viewSets.sumOf{set->set.entries.count{it.first==item.title}}
+     AlertDialog(onDismissRequest={if(!busy)deleting=null},title={Text("Excluir música?")},text={Column{Text(item.title);if(occurrences>0)Text("Ela também será removida de "+occurrences+" posições nos repertórios.");if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error);if(needsReload)TextButton(enabled=!busy,onClick={reloadDraft()}){Text("Atualizar catálogo")}}},confirmButton={TextButton(enabled=canChange&&(personal||(!needsReload&&!draftConflict)),onClick={
+      saveView(viewSongs.filter{it.title!=item.title},updateSetReferences(viewSets,item.title,null)){
+       replaceFolderTitle(item.title,null);changeViewFavorites(viewFavorites-item.title);selected=null;deleting=null
       }
      }){Text(if(busy)"Excluindo..." else "Excluir")}},dismissButton={TextButton(enabled=!busy,onClick={deleting=null}){Text("Cancelar")}})
     }
-    deletingSet?.let{set->AlertDialog(onDismissRequest={if(!busy)deletingSet=null},title={Text("Excluir repertório?")},text={Column{Text(set.title);if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error);if(needsReload)TextButton(enabled=!busy,onClick={reloadDraft()}){Text("Atualizar catálogo")}}},confirmButton={TextButton(enabled=canEdit&&!needsReload&&!draftConflict,onClick={publish(songs,sets.filter{it.id!=set.id}){runCatching{MeetingReminder.cancel(backupContext,set.id)};deletingSet=null}}){Text(if(busy)"Excluindo..." else "Excluir")}},dismissButton={TextButton(enabled=!busy,onClick={deletingSet=null}){Text("Cancelar")}})}
+    deletingSet?.let{set->AlertDialog(onDismissRequest={if(!busy)deletingSet=null},title={Text("Excluir repertório?")},text={Column{Text(set.title);if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error);if(needsReload)TextButton(enabled=!busy,onClick={reloadDraft()}){Text("Atualizar catálogo")}}},confirmButton={TextButton(enabled=canChange&&(personal||(!needsReload&&!draftConflict)),onClick={saveView(viewSongs,viewSets.filter{it.id!=set.id}){runCatching{MeetingReminder.cancel(backupContext,set.id)};deletingSet=null}}){Text(if(busy)"Excluindo..." else "Excluir")}},dismissButton={TextButton(enabled=!busy,onClick={deletingSet=null}){Text("Cancelar")}})}
     var confirmExit by remember { mutableStateOf(false) }
      BackHandler(!formOpen&&!confirmExit){
       when {
@@ -510,21 +533,21 @@ class MainActivity: ComponentActivity() {
       onFont={font=it.coerceIn(30,42)},onChords={chords=!chords},
       onShift={shift=Math.floorMod(shift+it,12)},onRestart={auto=false;countdown=0;scope.launch{scroll.scrollTo(0)}},
       onPrev=if(prevEntry){{stepEntry(-1)}}else null,onNext=if(nextEntry){{stepEntry(1)}}else null)}
-    }else Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={ if(selected==null) NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp,modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp).clip(RoundedCornerShape(30.dp))) { listOf("Início","Músicas","Repertórios","Favoritas").forEach { name -> NavigationBarItem(selected=tab==name,onClick={offlineMode=false;tab=name;category="Todas";search="";if(name=="Músicas"){folderFilter=null;scope.launch{musicScroll.scrollTo(0)}}},icon={Icon(when(name){"Início"->Icons.Default.Home;"Músicas"->Icons.Default.List;"Repertórios"->Icons.Default.DateRange;else->Icons.Default.Favorite},contentDescription=name)},label={Text(name,fontSize=11.sp,fontWeight=if(tab==name) FontWeight.SemiBold else FontWeight.Normal)},colors=NavigationBarItemDefaults.colors(indicatorColor=MaterialTheme.colorScheme.secondaryContainer,selectedIconColor=MaterialTheme.colorScheme.primary,selectedTextColor=MaterialTheme.colorScheme.primary)) } } else Surface(tonalElevation=3.dp){Column(Modifier.navigationBarsPadding().padding(horizontal=16.dp,vertical=4.dp)){Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={toggleScroll()},modifier=Modifier.weight(1f)){Text(if(countdown>0)"Iniciando em $countdown • Cancelar" else if(auto)"Pausar rolagem" else "Iniciar rolagem")};OutlinedButton(onClick={auto=false;countdown=0;scope.launch{scroll.scrollTo(0)}}){Text("Reiniciar")}};Row(verticalAlignment=Alignment.CenterVertically){Text("Velocidade");Slider(value=speed,onValueChange={speed=it},valueRange=12f..96f,modifier=Modifier.weight(1f))}}} }) { padding ->
+    }else Scaffold(containerColor=MaterialTheme.colorScheme.background,topBar={if(selected==null&&!offlineMode)SimpleBrandHeader(dark,navy,gold,onTheme={dark=!dark;prefs.edit().putBoolean("dark",dark).apply()},onSettings={settingsDialog=true})},bottomBar={ if(selected==null) NavigationBar(containerColor=navy,contentColor=Color.White,tonalElevation=0.dp) { listOf("Início","Músicas","Repertórios","Favoritas").forEach { name -> NavigationBarItem(selected=tab==name,onClick={offlineMode=false;tab=name;category="Todas";search="";if(name=="Músicas"){folderFilter=null;scope.launch{musicScroll.scrollTo(0)}}},icon={Icon(when(name){"Início"->Icons.Default.Home;"Músicas"->Icons.Default.List;"Repertórios"->Icons.Default.DateRange;else->Icons.Default.Favorite},contentDescription=name)},label={Text(name,fontSize=11.sp,fontWeight=if(tab==name) FontWeight.SemiBold else FontWeight.Normal)},colors=NavigationBarItemDefaults.colors(indicatorColor=Color(0xFF3C4655),selectedIconColor=gold,selectedTextColor=gold,unselectedIconColor=Color.White,unselectedTextColor=Color.White)) } } else Surface(tonalElevation=3.dp){Column(Modifier.navigationBarsPadding().padding(horizontal=16.dp,vertical=4.dp)){Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={toggleScroll()},modifier=Modifier.weight(1f)){Text(if(countdown>0)"Iniciando em $countdown • Cancelar" else if(auto)"Pausar rolagem" else "Iniciar rolagem")};OutlinedButton(onClick={auto=false;countdown=0;scope.launch{scroll.scrollTo(0)}}){Text("Reiniciar")}};Row(verticalAlignment=Alignment.CenterVertically){Text("Velocidade");Slider(value=speed,onValueChange={speed=it},valueRange=12f..96f,modifier=Modifier.weight(1f))}}} }) { padding ->
      if(offlineMode&&selected==null) OfflineHymnsScreen(offlineLibrary,Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp),onBack={offlineMode=false},onOpen={openOfflineHymn(it)})
       else Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(if(selected==null)listScroll else scroll),verticalArrangement=Arrangement.spacedBy(12.dp)) {
       val song=selected
       if(song!=null){
        TextButton(onClick={if(stage){stage=false;auto=false}else selected=null}){Text(if(stage)"Sair do palco" else "Voltar")}
        Text(song.title,style=MaterialTheme.typography.headlineMedium)
-       Text(if(offlineMode)"Arquivo do celular • leitura offline" else song.artist+" • Tom "+transposeNote(song.key,shift))
+       Text(if(offlineMode)"Arquivo do celular • leitura offline" else listOf(song.artist,song.key.takeIf{it.isNotBlank()}?.let{"Tom "+transposeNote(it,shift)}.orEmpty()).filter{it.isNotBlank()}.joinToString(" • ").ifBlank{"Tom não informado"})
        openedSet?.let{Text(it.title+" • "+(entryIndex+1)+"/"+it.entries.size,color=MaterialTheme.colorScheme.onSurfaceVariant)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
          TextButton(enabled=prevEntry,onClick={stepEntry(-1)}){Text("Anterior")}
          TextButton(enabled=nextEntry,onClick={stepEntry(1)}){Text("Próxima")}
         }
        }
-       if(!stage){if(!offlineMode&&canEdit&&songs.any{it.title==song.title}) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){TextButton(onClick={resetForm();editing=songs.find{it.title==song.title}?:song;editor=true}){Text("Editar")};TextButton(onClick={resetForm();deleting=songs.find{it.title==song.title}?:song}){Text("Excluir")}};if(song.notes.isNotBlank())Text("Ensaio: "+song.notes);if(song.youtube.isNotBlank())YouTubeLesson(song.youtube)}
+       if(!stage){if(!offlineMode&&canChange&&viewSongs.any{it.title==song.title}) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){TextButton(onClick={resetForm();editing=viewSongs.find{it.title==song.title}?:song;editor=true}){Text("Editar")};TextButton(onClick={resetForm();deleting=viewSongs.find{it.title==song.title}?:song}){Text("Excluir")}};if(song.notes.isNotBlank())Text("Ensaio: "+song.notes);if(song.youtube.isNotBlank())YouTubeLesson(song.youtube)}
        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
         OutlinedButton(onClick={shift=(shift+11)%12}){Text("Tom −")}
         Text(if(song.key.isBlank())"—" else transposeNote(song.key,shift),fontWeight=FontWeight.Bold)
@@ -539,76 +562,47 @@ class MainActivity: ComponentActivity() {
         OutlinedButton(onClick={font=(font-2).coerceAtLeast(16)}){Text("A-")}
        }
        SongText(song,shift,chords,font)
-       if(!stage&&!offlineMode) Button(onClick={changeFavorites(if(song.title in favorites) favorites-song.title else favorites+song.title)}){Text(if(song.title in favorites)"Remover favorito" else "Favoritar")}
+       if(!stage&&!offlineMode) Button(onClick={changeViewFavorites(if(song.title in viewFavorites) viewFavorites-song.title else viewFavorites+song.title)}){Text(if(song.title in viewFavorites)"Remover favorito" else "Favoritar")}
+        if(offlineMode)Button(onClick={personal=true;selected=null;tab="Músicas";startSong(song)},modifier=Modifier.fillMaxWidth()){Text("Salvar na minha pasta")}
        if(!stage) OutlinedButton(onClick={startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,listOf(song.title+(if(song.key.isBlank())"" else " — Tom "+transposeNote(song.key,shift)),transposeLyrics(song.lyrics,shift),song.youtube).filter{it.isNotBlank()}.joinToString("\n"))},"Compartilhar"))}){Text("Compartilhar")}
       } else {
-       Row(Modifier.fillMaxWidth().padding(top=12.dp),verticalAlignment=Alignment.CenterVertically){
-        Column(Modifier.weight(1f).padding(top=32.dp,bottom=22.dp)){Text(if(tab=="Início") "Vasos de Bênção" else tab,fontSize=32.sp,lineHeight=38.sp,fontWeight=FontWeight.Medium);Spacer(Modifier.height(5.dp));Text("Pasta de Louvor",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=15.sp)}
-        session?.let{active->ProfileAvatar(active,profileRevision){profileDialog=true}}
-        FilledTonalIconButton(onClick={dark=!dark;prefs.edit().putBoolean("dark",dark).apply()}){ThemeGlyph(dark,MaterialTheme.colorScheme.primary)}
-       }
-       if(tab=="Início"||tab=="Músicas"||tab=="Favoritas"){
-        SearchBar(search,{search=it})
-       }
-       if(tab=="Início"||tab=="Músicas") FilledTonalButton(onClick={openOfflineLibrary()},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Search,contentDescription=null);Text("  Buscar hinos no celular (offline)")}
-       if(tab=="Início"){
-        Text(status,style=MaterialTheme.typography.bodySmall)
-        FilledTonalButton(onClick={settingsDialog=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Person,contentDescription=null);Text(if(session==null)"  Configurações" else "  Meu perfil e configurações")}
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-         if(session==null) Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){Button(enabled=!busy,onClick={googleLogin()},modifier=Modifier.fillMaxWidth()){Text("Continuar com Google")}}
-         else {TextButton(enabled=!busy,onClick={sync()}){Text("Atualizar")};TextButton(enabled=!busy,onClick={signOut()}){Text("Sair")};Text(if(session?.role=="leader")"Líder" else "Integrante")}
-        }
-        if(canEdit&&search.isBlank())Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-         Button(onClick={resetForm();editing=null;newSongSeed=null;folderFilter=null;editor=true},modifier=Modifier.weight(1f)){Text("+ Louvor")}
-         Button(onClick={resetForm();currentSet=null;setEditor=true},modifier=Modifier.weight(1f)){Text("+ Ensaio")}
-        }
-        if(leader) FilledTonalButton(enabled=!busy,onClick={accessDialog=true},modifier=Modifier.fillMaxWidth()){
-         Icon(Icons.Default.Person,contentDescription=null);Text("  Acessos do grupo")
-        }
-       }
-       if(tab=="Músicas"){
-        if(canEdit) OutlinedButton(onClick={resetForm();bulkImport=true},modifier=Modifier.fillMaxWidth()){Text("Importar arquivos ou pasta")}
-        if(canEdit) Button(onClick={resetForm();editing=null;newSongSeed=null;editor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Cadastrar ou importar louvor")}
-        FilledTonalButton(onClick={discovery=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Search,contentDescription=null);Text("  Buscar louvores online")}
-        if(songs.isEmpty()) Text(if(canEdit)"Seu catálogo está vazio. Busque por título ou cantor, adicione um resultado e importe a letra de um TXT ou PDF." else "O catálogo contém os louvores cadastrados pelo líder. Busque novas músicas online ou entre com Google para sincronizar.",color=MaterialTheme.colorScheme.onSurfaceVariant)
-       }
-       if(tab=="Início") FilledTonalButton(onClick={discovery=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Search,contentDescription=null);Text("  Encontrar louvores online")}
-       if(tab=="Início"&&search.isBlank()){
-        val nextSet=sets.filter{it.date>=java.time.LocalDate.now().toString()}.minByOrNull{it.date}
-        Card(shape=RoundedCornerShape(28.dp),colors=CardDefaults.cardColors(containerColor=navy,contentColor=Color.White),modifier=Modifier.fillMaxWidth()){
-         Column(Modifier.padding(18.dp)){
-          Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-           BrandLogo(true,Modifier.size(72.dp))
-           Column(Modifier.weight(1f)){
-            Text("PRÓXIMO CULTO OU ENSAIO",color=gold,fontSize=12.sp,fontWeight=FontWeight.Bold)
-            Text(nextSet?.title?:"Agenda livre",fontSize=22.sp,fontWeight=FontWeight.SemiBold)
-            Text(nextSet?.let{formatDate(it.date)+" • "+it.entries.size+" louvores"}?:"Nenhum encontro agendado",color=Color(0xFFD4DEEC))
-           }
-          }
-          nextSet?.let{event->
-           val startAt=event.entries.indexOfFirst{entry->songs.any{it.title==entry.first}}
-           event.entries.take(3).forEachIndexed{i,e->Text("${i+1}. ${e.first}  ·  ${e.second}",modifier=Modifier.padding(top=6.dp))}
-           if(startAt>=0)Button(onClick={openEntry(event,startAt);stage=true},modifier=Modifier.fillMaxWidth()){Text("Iniciar no modo palco")}
-          }
-          TextButton(onClick={tab="Repertórios"}){Text("Ver repertórios",color=gold)}
+       if(tab!="Início")Text(tab,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.SemiBold)
+        if(session!=null||songs.isNotEmpty()){
+         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+          FilterChip(selected=personal,onClick={switchCatalog(true)},label={Text("Meu celular")})
+          FilterChip(selected=!personal,onClick={switchCatalog(false)},label={Text("Grupo")})
          }
         }
-
-
-
-
-
-
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-         FilledTonalButton(onClick={tab="Músicas";folderFilter=null;category="Todas";search=""},modifier=Modifier.weight(1f)){Text("Todas as músicas")}
-         FilledTonalButton(onClick={tab="Favoritas";category="Todas";search=""},modifier=Modifier.weight(1f)){Text("Favoritas")}
+        if(tab=="Início"||tab=="Músicas"||tab=="Favoritas")SearchBar(search,{search=it})
+        if(tab=="Início"&&search.isBlank()){
+         val nextSet=viewSets.filter{it.date>=java.time.LocalDate.now().toString()}.minByOrNull{it.date}
+         Button(onClick={tab="Repertórios";repertoireFilter="Programados";scope.launch{setsScroll.scrollTo(0)}},modifier=Modifier.fillMaxWidth().heightIn(min=54.dp),shape=RoundedCornerShape(12.dp),colors=ButtonDefaults.buttonColors(containerColor=gold,contentColor=navy)){
+          Column(Modifier.weight(1f)){Text("Próximo culto",fontWeight=FontWeight.Bold);nextSet?.let{Text(it.title+" • "+formatDate(it.date),style=MaterialTheme.typography.bodySmall)}}
+          Icon(Icons.Default.KeyboardArrowRight,contentDescription=null)
+         }
+         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+          OutlinedButton(onClick={openFolder(null)},modifier=Modifier.weight(1f).heightIn(min=52.dp),shape=RoundedCornerShape(12.dp)){Text("Todas as músicas")}
+          OutlinedButton(onClick={tab="Favoritas";category="Todas";search=""},modifier=Modifier.weight(1f).heightIn(min=52.dp),shape=RoundedCornerShape(12.dp)){Text("Favoritas")}
+         }
+         OutlinedButton(onClick={openOfflineLibrary()},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(12.dp)){Icon(Icons.Default.Search,contentDescription=null);Text("  Hinos no celular (offline)")}
         }
-       }
-       if(tab=="Repertórios"){
-        if(canEdit) Button(onClick={resetForm();currentSet=null;setEditor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Novo culto ou ensaio")}
+        if(tab=="Músicas"||tab=="Favoritas") SimpleCategoryPicker(category,{category=it})
+        if(tab=="Músicas"){
+         Button(onClick={startSong(search.trim().takeIf{it.isNotBlank()}?.let{Song(it,"","","Adoração","")})},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(12.dp),colors=ButtonDefaults.buttonColors(containerColor=gold,contentColor=navy)){Icon(Icons.Default.Add,contentDescription=null);Text("  Cadastrar música",fontWeight=FontWeight.Bold)}
+         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+          OutlinedButton(onClick={openOfflineLibrary()},modifier=Modifier.weight(1f).heightIn(min=48.dp),shape=RoundedCornerShape(12.dp)){Text("Buscar no celular")}
+          OutlinedButton(onClick={folderEditName=folderFilter;foldersOpen=true},modifier=Modifier.weight(1f).heightIn(min=48.dp),shape=RoundedCornerShape(12.dp)){Text("Minhas pastas")}
+         }
+         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+          TextButton(onClick={if(!personal&&!canEdit)personal=true;resetForm();bulkImport=true},modifier=Modifier.weight(1f)){Text("Importar arquivo / pasta")}
+          TextButton(onClick={discovery=true},modifier=Modifier.weight(1f)){Text("Buscar online")}
+         }
+        }
+        if(tab=="Repertórios"){
+        Button(onClick={if(!personal&&!canEdit)personal=true;resetForm();currentSet=null;setEditor=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,contentDescription=null);Text("  Novo culto ou ensaio")}
         val today=java.time.LocalDate.now().toString()
-        val upcoming=sets.filter{it.date>=today}.sortedBy{it.date}
-        val previous=sets.filter{it.date<today}.sortedByDescending{it.date}
+        val upcoming=viewSets.filter{it.date>=today}.sortedBy{it.date}
+        val previous=viewSets.filter{it.date<today}.sortedByDescending{it.date}
         LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
          items(3){i->val option=listOf("Programados","Histórico","Todos")[i];FilterChip(selected=repertoireFilter==option,onClick={repertoireFilter=option},label={Text(option)})}
         }
@@ -619,13 +613,13 @@ class MainActivity: ComponentActivity() {
          Card(shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
           Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
            Text(set.title,style=MaterialTheme.typography.titleLarge);Text(formatDate(set.date));if(set.date<today)Text("Data anterior",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-           set.entries.forEachIndexed{i,e->val item=songs.find{it.title==e.first};TextButton(enabled=item!=null,onClick={openEntry(set,i)}){Text("${i+1}. ${e.first} • Tom ${e.second}"+if(item==null)" (indisponível)" else "")}}
+           set.entries.forEachIndexed{i,e->val item=viewSongs.find{it.title==e.first};TextButton(enabled=item!=null,onClick={openEntry(set,i)}){Text("${i+1}. ${e.first} • Tom ${e.second}"+if(item==null)" (indisponível)" else "")}}
            if(set.entries.isEmpty())Text("Louvores ainda não definidos",color=MaterialTheme.colorScheme.onSurfaceVariant)
-           val firstAvailable=set.entries.indexOfFirst{e->songs.any{it.title==e.first}}
+           val firstAvailable=set.entries.indexOfFirst{e->viewSongs.any{it.title==e.first}}
            if(firstAvailable>=0) Button(onClick={openEntry(set,firstAvailable);stage=true},modifier=Modifier.fillMaxWidth()){Text("Iniciar culto • modo palco")}
            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
-            if(canEdit) TextButton(onClick={resetForm();currentSet=set;setEditor=true}){Text("Editar")}
-            if(canEdit) TextButton(onClick={resetForm();deletingSet=set}){Text("Excluir")}
+            if(canChange) TextButton(onClick={resetForm();currentSet=set;setEditor=true}){Text("Editar")}
+            if(canChange) TextButton(onClick={resetForm();deletingSet=set}){Text("Excluir")}
            }
            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
             TextButton(onClick={startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,set.title+" — "+formatDate(set.date)+"\n"+set.entries.mapIndexed{i,e->"${i+1}. ${e.first} — ${e.second}"}.joinToString("\n"))},"Compartilhar repertório"))}){Text("Compartilhar")}
@@ -647,8 +641,8 @@ class MainActivity: ComponentActivity() {
             }){Text("Agenda")}
            }
            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
-            TextButton(onClick={
-             if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            if(!personal)TextButton(onClick={
+              if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
               reminderSet=set;reminderPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
              }else status=if(runCatching{MeetingReminder.schedule(backupContext,set)}.getOrDefault(false))"Lembrete agendado para aproximadamente 8h." else "Escolha um encontro futuro."
             }){Text("Lembrete")}
@@ -657,47 +651,23 @@ class MainActivity: ComponentActivity() {
          }
         }
        }
-       else {
-        LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){items(8){i->val c=(listOf("Todas")+categories)[i];FilterChip(selected=category==c,onClick={category=c},label={Text(c)})}}
-        Text(if(tab=="Favoritas") "Suas favoritas" else "Músicas",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-        if(tab=="Músicas"){
-         if(search.isBlank()){
-           Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-            Text(folderFilter?:"Minhas pastas",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
-            TextButton(onClick={folderEditName=folderFilter;foldersOpen=true}){Text(if(folderFilter==null)"Gerenciar" else "Editar")}
-           }
-           if(folderFilter==null){
-            if(folders.isEmpty())Text("Crie uma pasta ou importe uma pasta com letras do celular.",style=MaterialTheme.typography.bodySmall)
-            folders.forEach{n->
-             Card(onClick={openFolder(n)},shape=RoundedCornerShape(20.dp),modifier=Modifier.fillMaxWidth()){
-              Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
-               Icon(Icons.Default.List,contentDescription=null,tint=MaterialTheme.colorScheme.primary,modifier=Modifier.size(28.dp))
-               Column(Modifier.weight(1f)){Text(n,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);Text("${folderMembership[n]?.size?:0} louvores",style=MaterialTheme.typography.bodySmall)}
-               Icon(Icons.Default.KeyboardArrowRight,contentDescription="Abrir pasta")
-              }
-             }
-            }
-            OutlinedButton(onClick={folderEditName=null;foldersOpen=true},modifier=Modifier.fillMaxWidth()){Text("+ Nova pasta")}
-            Text("Todos os louvores",style=MaterialTheme.typography.titleMedium)
-           }else{
-            TextButton(onClick={openFolder(null)}){Text("‹ Todas as pastas")}
-            if(canEdit)OutlinedButton(onClick={resetForm();bulkImport=true},modifier=Modifier.fillMaxWidth()){Text("Importar para esta pasta")}
-           }
-          }
-          if(foldersOpen) SongFoldersDialog(folderStore,songs,onChanged={foldersRevision++;openFolder(it)},onDismiss={foldersOpen=false},initialFolder=folderEditName,onOpen={foldersOpen=false;openFolder(it)})
-        }
-        val results=remember(songs,category,tab,favorites,search,folderSongs,folderMembership){
+       else if(tab!="Início"||search.isNotBlank()) {
+         if(tab=="Músicas"){
+          if(folderFilter!=null)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){TextButton(onClick={openFolder(null)}){Text("‹ Todas as pastas")};Text(folderFilter.orEmpty(),fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))}
+          if(foldersOpen) SongFoldersDialog(folderStore,viewSongs,onChanged={foldersRevision++;openFolder(it)},onDismiss={foldersOpen=false},initialFolder=folderEditName,onOpen={foldersOpen=false;openFolder(it)})
+         }
+         val results=remember(viewSongs,category,tab,viewFavorites,search,folderSongs,folderMembership){
          val term=foldSearch(search)
          val inNamedFolders=if(term.isEmpty())emptySet<String>() else folderMembership.filterKeys{foldSearch(it).contains(term)}.values.flatten().toSet()
-         sortedSongs(songs.filter{(search.isNotBlank()||tab!="Músicas"||folderSongs==null||it.title in folderSongs)&&(search.isNotBlank()||category=="Todas"||it.category==category)&&(tab!="Favoritas"||it.title in favorites)&&(matchesSearch(it,search)||it.title in inNamedFolders||(term.isNotEmpty()&&foldSearch(lyricsWithoutChords(it.lyrics)).contains(term)))})
+         sortedSongs(viewSongs.filter{(search.isNotBlank()||tab!="Músicas"||folderSongs==null||it.title in folderSongs)&&(category=="Todas"||it.category==category)&&(tab!="Favoritas"||it.title in viewFavorites)&&(matchesSearch(it,search)||it.title in inNamedFolders||(term.isNotEmpty()&&foldSearch(lyricsWithoutChords(it.lyrics)).contains(term)))})
         }
-        if(search.isNotBlank())Text("Busca em todas as pastas e categorias",style=MaterialTheme.typography.bodySmall)
+        if(search.isNotBlank())Text("Busca por título e letra",style=MaterialTheme.typography.bodySmall)
         else if(tab=="Músicas"&&folderFilter!=null&&category!="Todas")TextButton(onClick={category="Todas"}){Text("Limpar filtro de categoria")}
         var visibleCount by remember(category,tab,search,folderFilter){mutableStateOf(60)}
         if(results.isEmpty())Text(when{tab=="Favoritas"&&search.isBlank()&&category=="Todas"->"Toque no coração de uma música para adicioná-la aqui.";tab=="Músicas"&&folderFilter!=null&&search.isBlank()&&folderSongs.isNullOrEmpty()->"Esta pasta ainda não tem louvores disponíveis. Toque em Editar para incluir hinos já cadastrados ou importe os arquivos da pasta.";else->"Nenhuma música encontrada."},color=MaterialTheme.colorScheme.onSurfaceVariant)
         else Text("${results.size} "+if(results.size==1)"música" else "músicas",color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
         results.take(visibleCount).forEach{item->
-         Card(onClick={openSong(item)},shape=RoundedCornerShape(24.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),modifier=Modifier.fillMaxWidth()){Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceVariant){Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){Icon(Icons.Default.List,contentDescription=null,tint=MaterialTheme.colorScheme.primary)}};Column(Modifier.weight(1f)){Text(item.title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);Text(item.artist.ifBlank{item.category}+" • Tom "+item.key,color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp)};IconButton(onClick={changeFavorites(if(item.title in favorites) favorites-item.title else favorites+item.title)}){Icon(if(item.title in favorites) Icons.Default.Favorite else Icons.Default.FavoriteBorder,contentDescription="Favoritar",tint=if(item.title in favorites) Color(0xFFC69A48) else MaterialTheme.colorScheme.onSurfaceVariant)}}}
+         SimpleSongRow(item,item.title in viewFavorites,onOpen={openSong(item)},onFavorite={changeViewFavorites(if(item.title in viewFavorites)viewFavorites-item.title else viewFavorites+item.title)})
         }
         if(results.size>visibleCount) OutlinedButton(onClick={visibleCount+=60},modifier=Modifier.fillMaxWidth()){Text("Mostrar mais músicas")}
        }
@@ -706,6 +676,55 @@ class MainActivity: ComponentActivity() {
     }
    }
     }
+  }
+ }
+}
+
+
+@Composable
+private fun SimpleBrandHeader(dark:Boolean,navy:Color,gold:Color,onTheme:()->Unit,onSettings:()->Unit){
+ Surface(color=navy,contentColor=Color.White){
+  Column(Modifier.fillMaxWidth().statusBarsPadding()){
+   Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    BrandLogo(true,Modifier.size(48.dp))
+    Column(Modifier.weight(1f)){
+     Text("Vasos de Bênção",fontSize=20.sp,fontWeight=FontWeight.SemiBold,color=Color.White,maxLines=1)
+     Text("Pasta de Louvor",fontSize=13.sp,color=Color(0xFFDCE5F4))
+    }
+    IconButton(onClick=onTheme,modifier=Modifier.size(44.dp)){ThemeGlyph(dark,gold)}
+    IconButton(onClick=onSettings,modifier=Modifier.size(44.dp)){Icon(Icons.Default.Person,contentDescription="Conta e configurações",tint=Color.White)}
+   }
+   HorizontalDivider(color=gold,thickness=2.dp)
+  }
+ }
+}
+
+@Composable
+private fun SimpleCategoryPicker(value:String,onChange:(String)->Unit,includeAll:Boolean=true,enabled:Boolean=true){
+ var expanded by remember{mutableStateOf(false)}
+ Box(Modifier.fillMaxWidth()){
+  OutlinedButton(onClick={expanded=true},enabled=enabled,shape=RoundedCornerShape(10.dp),modifier=Modifier.fillMaxWidth().heightIn(min=50.dp)){
+   Text(if(value=="Todas")"Todas as categorias" else value,modifier=Modifier.weight(1f))
+   Icon(Icons.Default.ArrowDropDown,contentDescription="Selecionar categoria")
+  }
+  DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
+   (if(includeAll)listOf("Todas")+categories else categories).forEach{c->
+    DropdownMenuItem(text={Text(if(c=="Todas")"Todas as categorias" else c)},onClick={onChange(c);expanded=false})
+   }
+  }
+ }
+}
+
+@Composable
+private fun SimpleSongRow(item:Song,favorite:Boolean,onOpen:()->Unit,onFavorite:()->Unit){
+ Card(onClick=onOpen,shape=RoundedCornerShape(10.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),modifier=Modifier.fillMaxWidth()){
+  Row(Modifier.padding(horizontal=14.dp,vertical=8.dp).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
+   Column(Modifier.weight(1f)){
+    Text(item.title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Medium)
+    val info=listOf(item.artist,item.key.takeIf{it.isNotBlank()}?.let{"Tom "+it}.orEmpty(),item.category).filter{it.isNotBlank()}.joinToString(" • ")
+    if(info.isNotBlank())Text(info,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+   }
+   IconButton(onClick=onFavorite){Icon(if(favorite)Icons.Default.Favorite else Icons.Default.FavoriteBorder,contentDescription=if(favorite)"Remover favorita" else "Favoritar",tint=if(favorite)Color(0xFFC49C42)else MaterialTheme.colorScheme.onSurfaceVariant)}
   }
  }
 }
@@ -733,7 +752,7 @@ fun storeSongs(prefs:android.content.SharedPreferences,songs:List<Song>){
  prefs.edit().putString("songs_v1",a.toString()).apply()
 }
 @Composable
-fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(()->Unit)?,onDismiss:()->Unit,onSave:(Song)->Unit,existing:List<String>,seed:Song?=null){
+fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(()->Unit)?,onDismiss:()->Unit,onSave:(Song)->Unit,existing:List<String>,seed:Song?=null,allowUnknownKey:Boolean=false){
  val initial=song?:seed
  var title by rememberSaveable { mutableStateOf(initial?.title.orEmpty()) }
  var artist by rememberSaveable { mutableStateOf(initial?.artist.orEmpty()) }
@@ -780,24 +799,20 @@ fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(
  }
  importedText?.let{value->AlertDialog(onDismissRequest={importedText=null},title={Text("Substituir a letra atual?")},text={Text("O texto importado substituirá a letra neste formulário. Nada será publicado até você salvar.")},confirmButton={TextButton(onClick={lyrics=value;importedText=null}){Text("Substituir")}},dismissButton={TextButton(onClick={importedText=null}){Text("Cancelar")}})}
 
- val valid=!busy&&!importing&&importedText==null&&allowSave&&title.isNotBlank()&&hasSongContent(lyrics,youtube)&&existing.none{it.equals(title.trim(),true)&&it!=song?.title}&&Regex("^[A-G][#b]?m?$").matches(key.trim())&&(youtube.isBlank()||runCatching{val u=android.net.Uri.parse(youtube);u.scheme=="https"&&u.host in listOf("youtube.com","www.youtube.com","youtu.be","m.youtube.com")}.getOrDefault(false))
+ val valid=!busy&&!importing&&importedText==null&&allowSave&&title.isNotBlank()&&hasSongContent(lyrics,youtube)&&existing.none{it.equals(title.trim(),true)&&it!=song?.title}&&validHymnKey(key,allowUnknownKey)&&(youtube.isBlank()||runCatching{val u=android.net.Uri.parse(youtube);u.scheme=="https"&&u.host in listOf("youtube.com","www.youtube.com","youtu.be","m.youtube.com")}.getOrDefault(false))
  AlertDialog(onDismissRequest=onDismiss,title={Text(if(song==null)"Nova música" else "Editar música")},text={
  Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
  if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
  if(onReload!=null)TextButton(enabled=!busy,onClick=onReload){Text("Atualizar catálogo")}
  OutlinedTextField(title,{title=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Título")})
  OutlinedTextField(artist,{artist=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Autor ou intérprete")})
- OutlinedTextField(key,{key=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Tom (ex.: C, Am)")})
- Text("Categoria")
- LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){items(7){i->val c=categories[i];FilterChip(enabled=!busy,selected=category==c,onClick={category=c},label={Text(c)})}}
- Text("Use [C], [Am] ou [G/B] para inserir cifras. Você pode salvar somente com um link de vídeo oficial e adicionar a letra autorizada depois.",style=MaterialTheme.typography.bodySmall)
+ OutlinedTextField(key,{key=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text(if(allowUnknownKey)"Tom (opcional)" else "Tom (ex.: C, Am)")})
+ SimpleCategoryPicker(category,{category=it},includeAll=false,enabled=!busy)
+ Text("Use [C], [Am] ou [G/B] para inserir cifras.",style=MaterialTheme.typography.bodySmall)
+ OutlinedTextField(lyrics,{lyrics=it},enabled=!busy&&!importing,modifier=Modifier.fillMaxWidth(),label={Text("Letra e cifras")},minLines=5)
  OutlinedButton(enabled=!busy&&!importing,onClick={picker.launch(arrayOf("text/plain","application/pdf"))},modifier=Modifier.fillMaxWidth()){Text(if(importing)"Importando..." else "Importar letra de TXT ou PDF")}
  if(importError.isNotBlank())Text(importError,color=MaterialTheme.colorScheme.error)
  val letrasContext=LocalContext.current
- OutlinedButton(enabled=!busy&&title.isNotBlank(),onClick={
-  val query=android.net.Uri.encode("site:letras.mus.br $title $artist")
-  runCatching{letrasContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://www.google.com/search?q="+query)))}
- },modifier=Modifier.fillMaxWidth()){Text("Buscar no Letras.mus.br")}
  OutlinedButton(enabled=!busy&&!importing,onClick={
   val clipboard=letrasContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
   val value=clipboard.primaryClip?.getItemAt(0)?.coerceToText(letrasContext)?.toString().orEmpty()
@@ -806,8 +821,15 @@ fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(
   else if(lyrics.isNotBlank())importedText=value
   else {lyrics=value;importError=""}
  },modifier=Modifier.fillMaxWidth()){Text("Colar letra e cifras")}
- OutlinedTextField(lyrics,{lyrics=it},enabled=!busy&&!importing,modifier=Modifier.fillMaxWidth(),label={Text("Letra e cifras [C] (opcional com link)")},minLines=4)
+ 
  OutlinedButton(enabled=!busy&&lyrics.isNotBlank(),onClick={preview=true},modifier=Modifier.fillMaxWidth()){Text("Pré-visualizar letra e cifras")}
+ var more by rememberSaveable{mutableStateOf(false)}
+ TextButton(onClick={more=!more}){Text(if(more)"Ocultar opções extras" else "Mais opções (link e ensaio)")}
+ if(more){
+ OutlinedButton(enabled=!busy&&title.isNotBlank(),onClick={
+  val query=android.net.Uri.encode("site:letras.mus.br $title $artist")
+  runCatching{letrasContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://www.google.com/search?q="+query)))}
+ },modifier=Modifier.fillMaxWidth()){Text("Buscar no Letras.mus.br")}
  OutlinedTextField(youtube,{youtube=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Link HTTPS do YouTube")})
  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
   val context=LocalContext.current
@@ -822,6 +844,7 @@ fun SongEditor(song:Song?,busy:Boolean,error:String,allowSave:Boolean,onReload:(
   }){Text("Colar link")}
  }
  OutlinedTextField(notes,{notes=it},enabled=!busy,modifier=Modifier.fillMaxWidth(),label={Text("Anotações de ensaio")})
+ }
  }},confirmButton={TextButton(enabled=valid,onClick={onSave(Song(title.trim(),artist.trim(),key.trim(),category,lyrics,youtube.trim(),notes))}){Text(if(busy)"Salvando..." else "Salvar")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Cancelar")}})
 }
 
@@ -834,7 +857,7 @@ fun storeSets(p:android.content.SharedPreferences,sets:List<WorshipSet>){
  val a=org.json.JSONArray();sets.forEach{v->val e=org.json.JSONArray();v.entries.forEach{e.put(org.json.JSONArray().put(it.first).put(it.second))};a.put(org.json.JSONObject().put("id",v.id).put("title",v.title).put("date",v.date).put("entries",e))};p.edit().putString("sets_v1",a.toString()).apply()
 }
 @Composable
-fun SetEditor(initial:WorshipSet?,songs:List<Song>,busy:Boolean,error:String,allowSave:Boolean,onReload:(()->Unit)?,onDismiss:()->Unit,onSave:(WorshipSet)->Unit){
+fun SetEditor(initial:WorshipSet?,songs:List<Song>,busy:Boolean,error:String,allowSave:Boolean,onReload:(()->Unit)?,onDismiss:()->Unit,onSave:(WorshipSet)->Unit,allowUnknownKey:Boolean=false){
  var title by remember{mutableStateOf(initial?.title.orEmpty())}
  var date by remember{mutableStateOf(initial?.date?:java.time.LocalDate.now().toString())}
  val context=LocalContext.current
@@ -858,7 +881,7 @@ fun SetEditor(initial:WorshipSet?,songs:List<Song>,busy:Boolean,error:String,all
  Text("Você pode agendar agora e definir os louvores depois.",style=MaterialTheme.typography.bodySmall)
  SearchBar(songQuery,{songQuery=it},enabled=!busy)
  sortedSongs(songs.filter{matchesSearch(it,songQuery)}).forEach{song->TextButton(enabled=!busy,onClick={entries=entries+(song.title to song.key)}){Text("+ "+song.title)}}
- }},confirmButton={TextButton(enabled=!busy&&allowSave&&title.isNotBlank()&&entries.all{entry->songs.any{it.title==entry.first}}&&entries.all{Regex("^[A-G][#b]?m?$").matches(it.second)}&&runCatching{java.time.LocalDate.parse(date)}.isSuccess,onClick={onSave(WorshipSet(initial?.id?:java.util.UUID.randomUUID().toString(),title.trim(),date,entries))}){Text(if(busy)"Salvando..." else "Salvar")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Cancelar")}})
+ }},confirmButton={TextButton(enabled=!busy&&allowSave&&title.isNotBlank()&&entries.all{entry->songs.any{it.title==entry.first}}&&entries.all{validHymnKey(it.second,allowUnknownKey)}&&runCatching{java.time.LocalDate.parse(date)}.isSuccess,onClick={onSave(WorshipSet(initial?.id?:java.util.UUID.randomUUID().toString(),title.trim(),date,entries))}){Text(if(busy)"Salvando..." else "Salvar")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Cancelar")}})
 }
 
 @Composable
@@ -906,10 +929,10 @@ fun BrandLogo(dark:Boolean,modifier:Modifier=Modifier){
 private fun SearchBar(value:String,onChange:(String)->Unit,enabled:Boolean=true){
  TextField(
   value=value,onValueChange=onChange,enabled=enabled,
-  placeholder={Text("Título, letra, pasta, cantor ou tom")},
+  placeholder={Text("Buscar música ou letra")},
   leadingIcon={Icon(Icons.Default.Search,contentDescription=null)},
   trailingIcon=if(value.isNotEmpty()){{IconButton(enabled=enabled,onClick={onChange("")}){Icon(Icons.Default.Close,contentDescription="Limpar busca")}}}else null,
-  singleLine=true,shape=RoundedCornerShape(28.dp),
+  singleLine=true,shape=RoundedCornerShape(12.dp),
   colors=TextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surface,unfocusedContainerColor=MaterialTheme.colorScheme.surface,focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent),
   modifier=Modifier.fillMaxWidth()
  )
@@ -1289,7 +1312,7 @@ private data class ImportSelection(val files:List<android.net.Uri>,val folder:St
 private data class ImportedLyrics(val songs:List<Song>,val linked:Set<String>,val ignored:Int,val deferred:Int,val folder:String?,val limited:Boolean)
 
 @Composable
-fun BulkImportDialog(existing:List<Song>,busy:Boolean,error:String,allowSave:Boolean,onReload:(()->Unit)?,onDismiss:()->Unit,onSave:(List<Song>,Set<String>,String?)->Unit,initialFiles:List<android.net.Uri> = emptyList(),initialFolder:String?=null){
+fun BulkImportDialog(existing:List<Song>,busy:Boolean,error:String,allowSave:Boolean,onReload:(()->Unit)?,onDismiss:()->Unit,onSave:(List<Song>,Set<String>,String?)->Unit,initialFiles:List<android.net.Uri> = emptyList(),initialFolder:String?=null,allowUnknownKey:Boolean=false){
  val context=LocalContext.current
  val scope=rememberCoroutineScope()
  var loading by remember{mutableStateOf(false)}
@@ -1371,7 +1394,7 @@ fun BulkImportDialog(existing:List<Song>,busy:Boolean,error:String,allowSave:Boo
   }
   ImportSelection(result,name,limited||pending.isNotEmpty())
  }}
- val valid=(items.isNotEmpty()||linked.isNotEmpty())&&(items.isEmpty()||Regex("^[A-G][#b]?m?$").matches(key.trim()))&&items.none{item->findCatalogTitle(item.title,existing.map{it.title})!=null}&&(items.isNotEmpty()||destination.isNotBlank())
+ val valid=(items.isNotEmpty()||linked.isNotEmpty())&&(items.isEmpty()||validHymnKey(key,allowUnknownKey))&&items.none{item->findCatalogTitle(item.title,existing.map{it.title})!=null}&&(items.isNotEmpty()||destination.isNotBlank())
  AlertDialog(onDismissRequest={if(!busy&&!loading)onDismiss()},title={Text("Importar letras dos hinos")},text={
   Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
    Text("Importe TXT ou PDF com texto, inclusive em subpastas. Até 50 novos hinos por lote. Hinos já cadastrados podem ser incluídos na pasta sem duplicar.")
@@ -1381,7 +1404,7 @@ fun BulkImportDialog(existing:List<Song>,busy:Boolean,error:String,allowSave:Boo
    if(loading)CircularProgressIndicator()
    if(report.isNotBlank())Text(report)
    if(items.isNotEmpty()){
-    OutlinedTextField(key,{key=it},enabled=!busy,label={Text("Tom dos novos hinos")},supportingText={Text("Informe o tom para publicar. Você pode editar cada hino depois.")})
+    OutlinedTextField(key,{key=it},enabled=!busy,label={Text(if(allowUnknownKey)"Tom dos novos hinos (opcional)" else "Tom dos novos hinos")},supportingText={Text(if(allowUnknownKey)"Deixe vazio se não souber o tom." else "Informe o tom para publicar. Você pode editar cada hino depois.")})
     LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){items(7){i->val c=listOf("Adoração","Celebração","Harpa Cristã","Santa Ceia","Consagração","Evangelismo","Ocasiões Especiais")[i];FilterChip(selected=category==c,onClick={category=c},label={Text(c)},enabled=!busy)}}
     items.forEach{song->Row(verticalAlignment=Alignment.CenterVertically){Text(song.title,Modifier.weight(1f));TextButton(enabled=!busy,onClick={items=items.filterNot{it==song}}){Text("Remover")}}}
    }

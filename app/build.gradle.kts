@@ -10,8 +10,8 @@ android {
   applicationId = "br.com.timachado.vasos"
   minSdk = 26
   targetSdk = 35
-  versionCode = 12
-  versionName = "1.8.0"
+  versionCode = 13
+  versionName = "1.9.0"
  }
  buildFeatures { compose = true }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

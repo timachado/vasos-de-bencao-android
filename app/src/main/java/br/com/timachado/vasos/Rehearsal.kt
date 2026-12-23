@@ -59,3 +59,5 @@ internal fun offlineHymnFormat(name:String,mime:String?):String? {
   else->null
  }
 }
+
+internal fun validHymnKey(value:String,allowUnknown:Boolean):Boolean=(allowUnknown&&value.isBlank())||Regex("^[A-G][#b]?m?$").matches(value.trim())
