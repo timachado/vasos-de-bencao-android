@@ -35,8 +35,13 @@ object Cloud {
   val o=JSONObject(request("/auth/v1/token?grant_type=password","POST",body=JSONObject().put("email",email).put("password",password)))
   return sessionFrom(o)
  }
- suspend fun loginGoogle(idToken:String,nonce:String):CloudSession{
+ suspend fun loginGoogle(idToken:String,nonce:String,invite:String?=null):CloudSession{
   val o=JSONObject(request("/auth/v1/token?grant_type=id_token","POST",body=JSONObject().put("provider","google").put("id_token",idToken).put("nonce",nonce)))
+  if(!invite.isNullOrBlank()){
+   val access=o.getString("access_token")
+   val roles=JSONArray(request("/rest/v1/memberships?select=role",token=access))
+   if(roles.length()==0&&request("/rest/v1/rpc/redeem_google_invite","POST",access,JSONObject().put("code_text",invite)).trim()!="true")throw IllegalStateException("Convite inválido, expirado ou já utilizado.")
+  }
   return sessionFrom(o)
  }
  suspend fun activate(code:String,username:String,password:String){
