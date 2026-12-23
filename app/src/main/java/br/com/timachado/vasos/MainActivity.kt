@@ -125,6 +125,27 @@ class MainActivity: ComponentActivity() {
     songs=loadSongs(prefs,defaults);sets=loadSets(prefs);revision=c.revision
    }
    suspend fun validSession(active:CloudSession):CloudSession{if(System.currentTimeMillis()<active.expiresAt-60000)return active;val renewed=Cloud.refresh(active);session=renewed;switchFavorites(renewed.userId);runCatching{vault.save(renewed.refresh)};return renewed}
+   fun googleLogin(){
+    if(busy)return
+    busy=true;status="Entrando com Google..."
+    scope.launch{
+     try{
+      val nonceBytes=ByteArray(32).also{java.security.SecureRandom().nextBytes(it)}
+      val nonce=android.util.Base64.encodeToString(nonceBytes,android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
+      val hashed=java.security.MessageDigest.getInstance("SHA-256").digest(nonce.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
+      val option=com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption.Builder("170274274770-lvq08et2uddiqvoq0vbhlha5q9bc6qag.apps.googleusercontent.com").setNonce(hashed).build()
+      val request=androidx.credentials.GetCredentialRequest.Builder().addCredentialOption(option).build()
+      val result=androidx.credentials.CredentialManager.create(this@MainActivity).getCredential(this@MainActivity,request)
+      val credential=result.credential
+      require(credential is androidx.credentials.CustomCredential && credential.type==com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL)
+      val token=com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.createFrom(credential.data).idToken
+      val active=Cloud.loginGoogle(token,nonce)
+      val c=Cloud.catalog(active)
+      switchFavorites(active.userId);acceptCatalog(c);session=active;runCatching{vault.save(active.refresh)}
+      status="Catálogo atualizado";loginDialog=false;settingsDialog=false
+     }catch(e:CancellationException){throw e}catch(e:AccessRevokedException){status="Conta Google sem acesso ao grupo. Use seu convite ou login convencional."}catch(e:androidx.credentials.exceptions.GetCredentialCancellationException){status="Login Google cancelado."}catch(e:Exception){status="Não foi possível entrar com Google. Verifique a configuração ou use seu login convencional."}finally{busy=false}
+    }
+   }
    fun sync(){val active=session?:return;if(busy)return;busy=true;scope.launch{try{acceptCatalog(Cloud.catalog(validSession(active)));status="Catálogo atualizado"}catch(e:CancellationException){throw e}catch(e:AccessRevokedException){clearGroupAccess(e.message.orEmpty())}catch(e:Exception){status="Sem sincronização • catálogo salvo neste aparelho"}finally{busy=false}}}
    fun publish(newSongs:List<Song>,newSets:List<WorshipSet>,onSuccess:()->Unit){
     val active=session?:return
@@ -390,7 +411,7 @@ class MainActivity: ComponentActivity() {
         Text(status,style=MaterialTheme.typography.bodySmall)
         FilledTonalButton(onClick={settingsDialog=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Person,contentDescription=null);Text("  Perfil e configurações")}
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-         if(session==null) Button(enabled=!busy,onClick={loginDialog=true}){Text("Entrar / Ativar convite")}
+         if(session==null) Column(verticalArrangement=Arrangement.spacedBy(6.dp)){Button(enabled=!busy,onClick={loginDialog=true}){Text("Entrar / Ativar convite")};OutlinedButton(enabled=!busy,onClick={googleLogin()}){Text("Entrar com Google")}}
          else {TextButton(enabled=!busy,onClick={sync()}){Text("Atualizar")};TextButton(enabled=!busy,onClick={signOut()}){Text("Sair")};Text(if(session?.role=="leader")"Líder" else "Integrante")}
         }
         if(leader) FilledTonalButton(enabled=!busy,onClick={accessDialog=true},modifier=Modifier.fillMaxWidth()){
