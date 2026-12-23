@@ -35,6 +35,10 @@ object Cloud {
   val o=JSONObject(request("/auth/v1/token?grant_type=password","POST",body=JSONObject().put("email",email).put("password",password)))
   return sessionFrom(o)
  }
+ suspend fun loginGoogle(idToken:String,nonce:String):CloudSession{
+  val o=JSONObject(request("/auth/v1/token?grant_type=id_token","POST",body=JSONObject().put("provider","google").put("id_token",idToken).put("nonce",nonce)))
+  return sessionFrom(o)
+ }
  suspend fun activate(code:String,username:String,password:String){
   val o=JSONObject(request("/functions/v1/group-enroll","POST",body=JSONObject().put("code",code).put("username",username).put("password",password)))
   if(!o.optBoolean("ok"))throw IllegalStateException("Não foi possível confirmar a ativação")
