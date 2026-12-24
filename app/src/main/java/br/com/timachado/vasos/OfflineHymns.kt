@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,6 +27,10 @@ import kotlinx.coroutines.*
 import java.io.InputStream
 import java.io.IOException
 
+internal fun hymnDocumentIdentity(uri:Uri):String=runCatching{
+ val id=DocumentsContract.getDocumentId(uri)
+ "document:"+uri.authority.orEmpty()+":"+id
+}.getOrElse{uri.normalizeScheme().toString()}
 internal data class OfflineHymn(val uri:Uri,val title:String,val path:String,val format:String)
 private data class OfflineScan(val docs:List<OfflineHymn>,val labels:Map<String,String>,val inaccessible:Int,val limited:Boolean)
 
@@ -35,6 +40,8 @@ internal class OfflineHymnLibrary(private val context:Context){
  private var roots by mutableStateOf(prefs.getStringSet("trees",emptySet()).orEmpty().toSet())
  private var files by mutableStateOf(prefs.getStringSet("files",emptySet()).orEmpty().toSet())
  private val temporary=mutableSetOf<String>()
+ private var hidden by mutableStateOf(prefs.getStringSet("hidden",emptySet()).orEmpty().toSet())
+ val hiddenCount get()=hidden.size
  private val cache=object:android.util.LruCache<String,String>(6*1024*1024){
   override fun sizeOf(key:String,value:String)=value.length*2+key.length*2
  }
@@ -57,12 +64,15 @@ internal class OfflineHymnLibrary(private val context:Context){
  fun addFiles(uris:List<Uri>,persist:Boolean){
   for(uri in uris.filter{it.scheme=="content"}){
    val s=uri.toString()
+   hidden=hidden-hymnDocumentIdentity(uri)
    val saved=if(persist)runCatching{resolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}.isSuccess else false
    if(saved){files=files+s;temporary.remove(s)}else if(s !in files)temporary.add(s)
   }
-  prefs.edit().putStringSet("files",files).apply();query="";pendingOpen=uris.singleOrNull();refresh()
+  prefs.edit().putStringSet("files",files).putStringSet("hidden",hidden).apply();query="";pendingOpen=uris.singleOrNull();refresh()
  }
  fun refresh(){cache.evictAll();revision++}
+ fun hide(doc:OfflineHymn){val id=hymnDocumentIdentity(doc.uri);hidden=hidden+id;docs=docs.filterNot{hymnDocumentIdentity(it.uri)==id};prefs.edit().putStringSet("hidden",hidden).apply();refresh()}
+ fun restoreHidden(){hidden=emptySet();prefs.edit().remove("hidden").apply();refresh()}
  fun removeTree(id:String){
   roots=roots-id;prefs.edit().putStringSet("trees",roots).apply()
   runCatching{resolver.releasePersistableUriPermission(Uri.parse(id),Intent.FLAG_GRANT_READ_URI_PERMISSION)}
@@ -72,16 +82,18 @@ internal class OfflineHymnLibrary(private val context:Context){
  suspend fun scan(){
   val target=revision
   if(scannedRevision==target)return
-  val trees=roots.toList();val singles=(files+temporary).toList()
+  val trees=roots.toList();val singles=(files+temporary).toList();val hiddenIds=hidden.toSet()
   scanning=true;message=""
   try{
    val found=withContext(Dispatchers.IO){
     val out=linkedMapOf<String,OfflineHymn>();val names=linkedMapOf<String,String>();var inaccessible=0;var limited=false;var visitedCount=0
     fun add(uri:Uri,name:String,path:String,mime:String?){
      val kind=offlineHymnFormat(name,mime)?:return
+     val identity=hymnDocumentIdentity(uri)
+     if(identity in hiddenIds||identity in out)return
      if(out.size>=5000){limited=true;return}
      val title=name.substringBeforeLast('.').ifBlank{name}
-     out[uri.toString()]=OfflineHymn(uri,title,path,kind)
+     out[identity]=OfflineHymn(uri,title,path,kind)
     }
     for(treeText in trees){
      ensureActive()
@@ -176,6 +188,7 @@ internal fun OfflineHymnsScreen(library:OfflineHymnLibrary,modifier:Modifier,onB
  var loading by remember{mutableStateOf<Uri?>(null)}
  var error by remember{mutableStateOf("")}
  var failed by remember{mutableStateOf<OfflineHymn?>(null)}
+ var hiding by remember{mutableStateOf<OfflineHymn?>(null)}
  var textMatches by remember{mutableStateOf(emptySet<String>())}
  var checked by remember{mutableIntStateOf(0)}
  var total by remember{mutableIntStateOf(0)}
@@ -224,10 +237,11 @@ internal fun OfflineHymnsScreen(library:OfflineHymnLibrary,modifier:Modifier,onB
   val pending=library.pendingOpen
   if(pending!=null&&!library.scanning&&library.scannedRevision==library.revision){
    library.pendingOpen=null
-   val doc=library.docs.find{it.uri==pending}
+   val doc=library.docs.find{hymnDocumentIdentity(it.uri)==hymnDocumentIdentity(pending)}
    if(doc!=null)read(doc) else error="Arquivo não reconhecido ou indisponível. Selecione TXT, PDF ou DOCX."
   }
  }
+ hiding?.let{doc->AlertDialog(onDismissRequest={hiding=null},title={Text("Remover da lista?")},text={Text(doc.title+" ficará oculto no aplicativo. O arquivo original continuará no celular.")},confirmButton={TextButton(onClick={library.hide(doc);hiding=null}){Text("Remover")}},dismissButton={TextButton(onClick={hiding=null}){Text("Cancelar")}})}
  Column(modifier,verticalArrangement=Arrangement.spacedBy(10.dp)){
   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
    IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,contentDescription="Voltar")}
@@ -244,6 +258,7 @@ internal fun OfflineHymnsScreen(library:OfflineHymnLibrary,modifier:Modifier,onB
    OutlinedButton(onClick={library.refresh()},enabled=!library.scanning&&loading==null,modifier=Modifier.weight(1f)){Text("Atualizar")}
   }
   if(library.treeCount>0)TextButton(onClick={manage=!manage},modifier=Modifier.fillMaxWidth()){Text(if(manage)"Ocultar pastas vinculadas" else "Pastas vinculadas (${library.treeCount})")}
+  if(library.hiddenCount>0)TextButton(onClick={library.restoreHidden()}){Text("Restaurar ${library.hiddenCount} hinos ocultos")}
   if(library.scanning||loading!=null||searching)LinearProgressIndicator(Modifier.fillMaxWidth())
   if(library.message.isNotBlank())Text(library.message,style=MaterialTheme.typography.bodySmall)
   if(searching)Text("Buscando nas letras: $checked de $total",style=MaterialTheme.typography.bodySmall)
@@ -260,6 +275,7 @@ internal fun OfflineHymnsScreen(library:OfflineHymnLibrary,modifier:Modifier,onB
      Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
       Icon(Icons.Default.List,contentDescription=null,tint=MaterialTheme.colorScheme.primary)
       Column(Modifier.weight(1f)){Text(doc.title,fontWeight=FontWeight.SemiBold);Text(doc.format+" • "+doc.path,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+      IconButton(enabled=loading==null,onClick={hiding=doc}){Icon(Icons.Default.Delete,contentDescription="Remover "+doc.title+" da lista",tint=MaterialTheme.colorScheme.onSurfaceVariant)}
      }
     }
    }
