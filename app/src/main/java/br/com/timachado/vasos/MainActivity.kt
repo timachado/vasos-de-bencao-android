@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 data class Song(val title:String,val artist:String,val key:String,val category:String,val lyrics:String,val youtube:String="",val notes:String="")
+private data class LibraryPositionRequest(val songs:List<Song>,val from:Int,val key:String,val store:android.content.SharedPreferences)
 
 class MainActivity: ComponentActivity() {
  private var incomingFiles by mutableStateOf<List<android.net.Uri>>(emptyList())
@@ -187,7 +188,9 @@ class MainActivity: ComponentActivity() {
    var restoreDraft by remember { mutableStateOf<Pair<List<Song>,List<WorshipSet>>?>(null) }
    var sortingLibrary by remember{mutableStateOf<List<Song>?>(null)}
    var sortingSet by remember{mutableStateOf<WorshipSet?>(null)}
-   val formOpen=sortingLibrary!=null||sortingSet!=null||bulkImport||discovery||letrasSearch||removingEntry!=null||editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog||settingsDialog||profileDialog||metronomeDialog||restoreDraft!=null
+   var editingLibraryPosition by remember{mutableStateOf<LibraryPositionRequest?>(null)}
+   var editingSetPosition by remember{mutableStateOf<Pair<WorshipSet,Int>?>(null)}
+   val formOpen=editingLibraryPosition!=null||editingSetPosition!=null||sortingLibrary!=null||sortingSet!=null||bulkImport||discovery||letrasSearch||removingEntry!=null||editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog||settingsDialog||profileDialog||metronomeDialog||restoreDraft!=null
    fun acceptCatalog(c:CloudCatalog){
     if(!prefs.getBoolean("cloud_cache_initialized",false)){prefs.edit().putString("pre_cloud_songs",prefs.getString("songs_v1",null)).putString("pre_cloud_sets",prefs.getString("sets_v1",null)).putBoolean("cloud_cache_initialized",true).commit()}
     prefs.edit().putString("songs_v1",c.songs.toString()).putString("sets_v1",c.repertories.toString()).apply()
@@ -484,7 +487,28 @@ class MainActivity: ComponentActivity() {
      sessionProvider={val active=session?:throw AccessRevokedException();validSession(active)},
      onDismiss={accessDialog=false}
     )
-    sortingLibrary?.let{original->
+    editingLibraryPosition?.let{request->
+      val current=if(request.key=="all")allOrdered else orderedScope
+      val unchanged=orderStore===request.store&&current==request.songs&&(request.key=="all"||request.key==orderScope)
+      HymnPositionDialog(request.songs[request.from].title,request.from+1,request.songs.size,onDismiss={editingLibraryPosition=null},canSave=unchanged,error=if(!unchanged)"A lista mudou. Feche e abra novamente." else "",onSave={to->
+       if(unchanged){
+        writeHymnOrder(request.store,request.key,moveHymn(request.songs,request.from,to).map(::songOrderIdentity))
+        orderRevision++;editingLibraryPosition=null
+        if(search.trim().removePrefix("#").toIntOrNull()!=null)search=""
+        android.widget.Toast.makeText(backupContext,"Hino na posição "+(to+1),android.widget.Toast.LENGTH_SHORT).show()
+       }
+      })
+     }
+     editingSetPosition?.let{(original,from)->
+      val unchanged=viewSets.find{it.id==original.id}==original
+      HymnPositionDialog(original.entries[from].first,from+1,original.entries.size,busy=!personal&&busy,canSave=canChange&&unchanged&&(personal||(!needsReload&&!draftConflict)),error=if(!unchanged)"O repertório mudou. Feche e abra novamente." else formError,onDismiss={if(personal||!busy){editingSetPosition=null;resetForm()}},onSave={to->
+       if(to==from)editingSetPosition=null else {
+        val changed=original.copy(entries=moveHymn(original.entries,from,to))
+        saveView(viewSongs,viewSets.map{if(it.id==changed.id)changed else it}){editingSetPosition=null;android.widget.Toast.makeText(backupContext,"Hino na posição "+(to+1),android.widget.Toast.LENGTH_SHORT).show()}
+       }
+      })
+     }
+     sortingLibrary?.let{original->
       HymnOrderDialog("Organizar hinos",original.mapIndexed{i,s->HymnOrderItem(i,s.title,s.artist)},onDismiss={sortingLibrary=null},onSave={ids->
        writeHymnOrder(orderStore,orderScope,ids.map{songOrderIdentity(original[it])});orderRevision++;sortingLibrary=null;status="Ordem dos hinos salva neste celular."
       },onReset={original.indices.sortedBy{foldSearch(original[it].title)}})
@@ -659,10 +683,12 @@ class MainActivity: ComponentActivity() {
          Card(shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
           Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
            Text(set.title,style=MaterialTheme.typography.titleLarge);Text(formatDate(set.date));if(set.date<today)Text("Data anterior",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+           if(canChange&&set.entries.size>1)Text("Toque no número para mudar a posição.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
            set.entries.forEachIndexed{i,e->
              val item=viewSongs.find{it.title==e.first}
              Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-              TextButton(enabled=item!=null,onClick={openEntry(set,i)},modifier=Modifier.weight(1f)){Text("${i+1}. ${e.first}"+(if(e.second.isBlank())"" else " • Tom ${e.second}")+(if(item==null)" (indisponível)" else ""))}
+              HymnNumber(i+1,onEdit=if(canChange&&!busy&&set.entries.size>1){{resetForm();editingSetPosition=set to i}}else null)
+              TextButton(enabled=item!=null,onClick={openEntry(set,i)},modifier=Modifier.weight(1f)){Text(e.first+(if(e.second.isBlank())"" else " • Tom ${e.second}")+(if(item==null)" (indisponível)" else ""))}
               if(canChange)IconButton(onClick={resetForm();removingEntry=set to i}){Icon(Icons.Default.Delete,contentDescription="Remover posição ${i+1} do repertório",tint=MaterialTheme.colorScheme.onSurfaceVariant)}
              }
             }
@@ -710,7 +736,9 @@ class MainActivity: ComponentActivity() {
           if(foldersOpen) SongFoldersDialog(folderStore,viewSongs,onChanged={foldersRevision++;openFolder(it)},onDismiss={foldersOpen=false},initialFolder=folderEditName,onOpen={foldersOpen=false;openFolder(it)})
          }
          if((tab=="Músicas"||tab=="Favoritas")&&orderedScope.size>1) OutlinedButton(onClick={sortingLibrary=orderedScope},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Menu,contentDescription=null);Text("  Organizar hinos")}
-          val orderingBase=if(search.isNotBlank()&&search.trim().removePrefix("#").toIntOrNull()==null&&tab=="Músicas"&&folderSongs!=null)allOrdered else orderedScope
+          val globalSearch=search.isNotBlank()&&search.trim().removePrefix("#").toIntOrNull()==null&&tab=="Músicas"&&folderSongs!=null
+          val orderingBase=if(globalSearch)allOrdered else orderedScope
+          val resultOrderKey=if(globalSearch)"all" else orderScope
           val results=remember(orderingBase,category,tab,viewFavorites,search,folderSongs,folderMembership){
          val term=foldSearch(search)
          val inNamedFolders=if(term.isEmpty())emptySet<String>() else folderMembership.filterKeys{foldSearch(it).contains(term)}.values.flatten().toSet()
@@ -722,8 +750,9 @@ class MainActivity: ComponentActivity() {
         var visibleCount by remember(category,tab,search,folderFilter){mutableStateOf(60)}
         if(results.isEmpty())Text(when{tab=="Favoritas"&&search.isBlank()&&category=="Todas"->"Toque no coração de uma música para adicioná-la aqui.";tab=="Músicas"&&folderFilter!=null&&search.isBlank()&&folderSongs.isNullOrEmpty()->"Esta pasta ainda não tem louvores disponíveis. Toque em Editar para incluir hinos já cadastrados ou importe os arquivos da pasta.";else->"Nenhuma música encontrada."},color=MaterialTheme.colorScheme.onSurfaceVariant)
         else Text("${results.size} "+if(results.size==1)"música" else "músicas",color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
-        results.take(visibleCount).forEach{(number,item)->
-          SimpleSongRow(item,item.title in viewFavorites,number=number,onOpen={openSong(item)},onFavorite={changeViewFavorites(if(item.title in viewFavorites)viewFavorites-item.title else viewFavorites+item.title)},onDelete=if(canChange){{resetForm();deleting=item}}else null)
+        if(results.isNotEmpty()&&orderingBase.size>1)Text(if(globalSearch)"Toque no número para mudar a posição em Todas as músicas." else "Toque no número para mudar a posição.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+         results.take(visibleCount).forEach{(number,item)->
+          SimpleSongRow(item,item.title in viewFavorites,number=number,onEditNumber=if(orderingBase.size>1){{editingLibraryPosition=LibraryPositionRequest(orderingBase,number-1,resultOrderKey,orderStore)}}else null,onOpen={openSong(item)},onFavorite={changeViewFavorites(if(item.title in viewFavorites)viewFavorites-item.title else viewFavorites+item.title)},onDelete=if(canChange){{resetForm();deleting=item}}else null)
         }
         if(results.size>visibleCount) OutlinedButton(onClick={visibleCount+=60},modifier=Modifier.fillMaxWidth()){Text("Mostrar mais músicas")}
        }
@@ -800,10 +829,10 @@ private fun SimpleCategoryPicker(value:String,onChange:(String)->Unit,includeAll
 }
 
 @Composable
-private fun SimpleSongRow(item:Song,favorite:Boolean,number:Int,onOpen:()->Unit,onFavorite:()->Unit,onDelete:(()->Unit)?=null){
+private fun SimpleSongRow(item:Song,favorite:Boolean,number:Int,onOpen:()->Unit,onFavorite:()->Unit,onDelete:(()->Unit)?=null,onEditNumber:(()->Unit)?=null){
  Card(onClick=onOpen,shape=RoundedCornerShape(10.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),modifier=Modifier.fillMaxWidth()){
   Row(Modifier.padding(horizontal=14.dp,vertical=8.dp).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
-   HymnNumber(number)
+   HymnNumber(number,onEditNumber)
    Spacer(Modifier.width(12.dp))
    Column(Modifier.weight(1f)){
     Text(item.title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Medium)
@@ -949,6 +978,7 @@ fun SetEditor(initial:WorshipSet?,songs:List<Song>,busy:Boolean,error:String,all
  var songQuery by rememberSaveable { mutableStateOf("") }
  var entries by remember{mutableStateOf(initial?.entries?:emptyList())}
  var arranging by remember{mutableStateOf(false)}
+ var editingPosition by remember{mutableStateOf<Int?>(null)}
  AlertDialog(onDismissRequest=onDismiss,title={Text("Culto ou ensaio")},text={
  Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
  if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
@@ -958,9 +988,15 @@ fun SetEditor(initial:WorshipSet?,songs:List<Song>,busy:Boolean,error:String,all
   val d=runCatching{java.time.LocalDate.parse(date)}.getOrDefault(java.time.LocalDate.now())
   android.app.DatePickerDialog(context,{_,y,m,day->date=java.time.LocalDate.of(y,m+1,day).toString()},d.year,d.monthValue-1,d.dayOfMonth).show()
  },modifier=Modifier.fillMaxWidth()){Text("Data • "+formatDate(date))}
- if(entries.size>1)OutlinedButton(enabled=!busy,onClick={arranging=true},modifier=Modifier.fillMaxWidth()){Text("Arrastar para ordenar")}
+ if(entries.size>1){
+  OutlinedButton(enabled=!busy,onClick={arranging=true},modifier=Modifier.fillMaxWidth()){Text("Organizar hinos")}
+  Text("Toque no número para mudar a posição.",style=MaterialTheme.typography.bodySmall)
+ }
  entries.forEachIndexed{i,e->
- Text("${i+1}. ${e.first}",fontWeight=FontWeight.Medium)
+ Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+  HymnNumber(i+1,onEdit=if(!busy&&entries.size>1){{editingPosition=i}}else null)
+  Text(e.first,fontWeight=FontWeight.Medium,modifier=Modifier.weight(1f))
+ }
  OutlinedTextField(e.second,{v->entries=entries.mapIndexed{j,x->if(i==j)x.first to v else x}},enabled=!busy,label={Text("Tom")})
  Row{TextButton(enabled=!busy&&i>0,onClick={if(i>0)entries=entries.toMutableList().apply{add(i-1,removeAt(i))}}){Text("Subir")};TextButton(enabled=!busy&&i<entries.lastIndex,onClick={if(i<entries.lastIndex)entries=entries.toMutableList().apply{add(i+1,removeAt(i))}}){Text("Descer")};TextButton(enabled=!busy,onClick={entries=entries.filterIndexed{j,_->i!=j}}){Text("Remover")}}
  }
@@ -970,6 +1006,7 @@ fun SetEditor(initial:WorshipSet?,songs:List<Song>,busy:Boolean,error:String,all
  sortedSongs(songs.filter{matchesSearch(it,songQuery)}).forEach{song->TextButton(enabled=!busy,onClick={entries=entries+(song.title to song.key)}){Text("+ "+song.title)}}
  }},confirmButton={TextButton(enabled=!busy&&allowSave&&title.isNotBlank()&&entries.all{entry->songs.any{it.title==entry.first}}&&entries.all{validHymnKey(it.second,allowUnknownKey)}&&runCatching{java.time.LocalDate.parse(date)}.isSuccess,onClick={onSave(WorshipSet(initial?.id?:java.util.UUID.randomUUID().toString(),title.trim(),date,entries))}){Text(if(busy)"Salvando..." else "Salvar")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Cancelar")}})
  if(arranging)HymnOrderDialog("Organizar hinos",entries.mapIndexed{i,e->HymnOrderItem(i,e.first,e.second)},onDismiss={arranging=false},onSave={ids->entries=ids.map{entries[it]};arranging=false})
+ editingPosition?.let{from->if(from in entries.indices)HymnPositionDialog(entries[from].first,from+1,entries.size,onDismiss={editingPosition=null},onSave={to->entries=moveHymn(entries,from,to);editingPosition=null})}
 }
 
 @Composable

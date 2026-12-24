@@ -14,3 +14,6 @@ internal fun <T> applyHymnOrder(items:List<T>,saved:List<String>,identity:(T)->S
   .sortedWith(compareBy<Triple<Int,Int,T>>{it.first}.thenBy{it.second}).map{it.third}
 }
 internal fun songOrderIdentity(song:Song):String= song.title+"\u001f"+song.hashCode().toString()
+
+// One-based visible position to zero-based insertion index. Reject invalid destinations.
+internal fun hymnPositionIndex(value:String,total:Int):Int?=value.trim().toIntOrNull()?.takeIf{it in 1..total}?.minus(1)

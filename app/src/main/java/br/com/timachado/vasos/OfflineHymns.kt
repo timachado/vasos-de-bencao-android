@@ -198,6 +198,13 @@ internal fun OfflineHymnsScreen(library:OfflineHymnLibrary,modifier:Modifier,onB
  var searching by remember{mutableStateOf(false)}
  var manage by rememberSaveable{mutableStateOf(false)}
  var arranging by remember{mutableStateOf<List<OfflineHymn>?>(null)}
+ var editingPosition by remember{mutableStateOf<Pair<List<OfflineHymn>,Int>?>(null)}
+ editingPosition?.let{(original,from)->
+  val unchanged=library.docs==original&&!library.scanning
+  HymnPositionDialog(original[from].title,from+1,original.size,onDismiss={editingPosition=null},canSave=unchanged,error=if(!unchanged)"Os arquivos mudaram. Feche e abra novamente." else "",onSave={to->
+   if(unchanged){library.saveOrder(moveHymn(original,from,to));editingPosition=null;if(library.query.trim().removePrefix("#").toIntOrNull()!=null)library.query="";android.widget.Toast.makeText(context,"Hino na posição "+(to+1),android.widget.Toast.LENGTH_SHORT).show()}
+  })
+ }
  arranging?.let{original->HymnOrderDialog("Organizar hinos do celular",original.mapIndexed{i,d->HymnOrderItem(i,d.title,d.path)},onDismiss={arranging=null},onSave={ids->library.saveOrder(ids.map{original[it]});arranging=null},onReset={library.resetOrder(original).map{original.indexOf(it)}})}
  val folderPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri->uri?.let{library.addTree(it)}}
  val filePicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->if(uris.isNotEmpty())library.addFiles(uris,true)}
@@ -271,6 +278,7 @@ internal fun OfflineHymnsScreen(library:OfflineHymnLibrary,modifier:Modifier,onB
   failed?.let{doc->TextButton(onClick={original(doc)}){Text("Abrir arquivo original")}}
   if(documents.size>1)OutlinedButton(enabled=!library.scanning&&loading==null,onClick={arranging=documents},modifier=Modifier.fillMaxWidth()){Text("Organizar hinos")}
   Text("${results.size} hinos encontrados",style=MaterialTheme.typography.titleSmall)
+  if(documents.size>1&&results.isNotEmpty())Text("Toque no número para mudar a posição.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
   LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=16.dp)){
    if(manage)items(library.labels.toList(),key={"source:"+it.first}){(id,name)->Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(name,Modifier.weight(1f));TextButton(onClick={library.removeTree(id)}){Text("Desvincular")}}}
    if(library.sourceCount==0&&!library.scanning)item{Text("Selecione a pasta onde guardou as letras. O aplicativo lembrará da pasta autorizada. Formatos: TXT, PDF e DOCX.")}
@@ -278,7 +286,8 @@ internal fun OfflineHymnsScreen(library:OfflineHymnLibrary,modifier:Modifier,onB
    items(results,key={it.uri.toString()}){doc->
     Card(onClick={read(doc)},enabled=loading==null,shape=RoundedCornerShape(20.dp),modifier=Modifier.fillMaxWidth()){
      Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-      HymnNumber(documents.indexOf(doc)+1)
+      val index=documents.indexOf(doc)
+      HymnNumber(index+1,onEdit=if(documents.size>1&&!library.scanning&&loading==null){{editingPosition=documents to index}}else null)
       Column(Modifier.weight(1f)){Text(doc.title,fontWeight=FontWeight.SemiBold);Text(doc.format+" • "+doc.path,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
       IconButton(enabled=loading==null,onClick={hiding=doc}){Icon(Icons.Default.Delete,contentDescription="Remover "+doc.title+" da lista",tint=MaterialTheme.colorScheme.onSurfaceVariant)}
      }
