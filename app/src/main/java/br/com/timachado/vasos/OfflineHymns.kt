@@ -48,6 +48,8 @@ internal class OfflineHymnLibrary(private val context:Context){
  var revision by mutableIntStateOf(0);private set
  var scannedRevision by mutableIntStateOf(-1);private set
  var docs by mutableStateOf(emptyList<OfflineHymn>());private set
+ fun saveOrder(items:List<OfflineHymn>){writeHymnOrder(prefs,"hymn_order",items.map{hymnDocumentIdentity(it.uri)});docs=items}
+ fun resetOrder(items:List<OfflineHymn>)=items.sortedWith(compareBy<OfflineHymn>{foldSearch(it.title)}.thenBy{it.path})
  var labels by mutableStateOf(emptyMap<String,String>());private set
  var message by mutableStateOf("");private set
  var scanning by mutableStateOf(false);private set
@@ -130,7 +132,7 @@ internal class OfflineHymnLibrary(private val context:Context){
     }
     OfflineScan(out.values.sortedWith(compareBy<OfflineHymn>{foldSearch(it.title)}.thenBy{it.path}),names,inaccessible,limited)
    }
-   docs=found.docs;labels=found.labels;scannedRevision=target
+   docs=applyHymnOrder(found.docs,readHymnOrder(prefs,"hymn_order")){hymnDocumentIdentity(it.uri)};labels=found.labels;scannedRevision=target
    message=listOfNotNull(if(found.inaccessible>0)"${found.inaccessible} locais ou arquivos indisponíveis. Verifique a permissão." else null,if(found.limited)"Limite de 5.000 hinos ou 500 pastas. Escolha pastas menores." else null).joinToString("\n")
   }finally{scanning=false}
  }
@@ -195,12 +197,14 @@ internal fun OfflineHymnsScreen(library:OfflineHymnLibrary,modifier:Modifier,onB
  var failedSearch by remember{mutableIntStateOf(0)}
  var searching by remember{mutableStateOf(false)}
  var manage by rememberSaveable{mutableStateOf(false)}
+ var arranging by remember{mutableStateOf<List<OfflineHymn>?>(null)}
+ arranging?.let{original->HymnOrderDialog("Organizar hinos do celular",original.mapIndexed{i,d->HymnOrderItem(i,d.title,d.path)},onDismiss={arranging=null},onSave={ids->library.saveOrder(ids.map{original[it]});arranging=null},onReset={library.resetOrder(original).map{original.indexOf(it)}})}
  val folderPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri->uri?.let{library.addTree(it)}}
  val filePicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->if(uris.isNotEmpty())library.addFiles(uris,true)}
  LaunchedEffect(library.revision){library.scan()}
  val q=library.query
  val documents=library.docs
- val titleMatches=remember(documents,q){documents.filter{offlineHymnMatches(it.title,it.path,"",q)}}
+ val titleMatches=remember(documents,q){val number=q.trim().removePrefix("#").toIntOrNull();documents.filterIndexed{i,d->number==i+1||offlineHymnMatches(d.title,d.path,"",q)}}
  LaunchedEffect(documents,q,library.inLyrics,library.scanning){
   textMatches=emptySet();checked=0;total=0;failedSearch=0;searching=false
   if(q.isBlank()||!library.inLyrics||library.scanning)return@LaunchedEffect
@@ -265,6 +269,7 @@ internal fun OfflineHymnsScreen(library:OfflineHymnLibrary,modifier:Modifier,onB
   else if(failedSearch>0)Text("$failedSearch arquivos não puderam ser pesquisados pelo texto.",style=MaterialTheme.typography.bodySmall)
   if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
   failed?.let{doc->TextButton(onClick={original(doc)}){Text("Abrir arquivo original")}}
+  if(documents.size>1)OutlinedButton(enabled=!library.scanning&&loading==null,onClick={arranging=documents},modifier=Modifier.fillMaxWidth()){Text("Organizar hinos")}
   Text("${results.size} hinos encontrados",style=MaterialTheme.typography.titleSmall)
   LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=16.dp)){
    if(manage)items(library.labels.toList(),key={"source:"+it.first}){(id,name)->Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(name,Modifier.weight(1f));TextButton(onClick={library.removeTree(id)}){Text("Desvincular")}}}
@@ -273,7 +278,7 @@ internal fun OfflineHymnsScreen(library:OfflineHymnLibrary,modifier:Modifier,onB
    items(results,key={it.uri.toString()}){doc->
     Card(onClick={read(doc)},enabled=loading==null,shape=RoundedCornerShape(20.dp),modifier=Modifier.fillMaxWidth()){
      Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-      Icon(Icons.Default.List,contentDescription=null,tint=MaterialTheme.colorScheme.primary)
+      HymnNumber(documents.indexOf(doc)+1)
       Column(Modifier.weight(1f)){Text(doc.title,fontWeight=FontWeight.SemiBold);Text(doc.format+" • "+doc.path,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
       IconButton(enabled=loading==null,onClick={hiding=doc}){Icon(Icons.Default.Delete,contentDescription="Remover "+doc.title+" da lista",tint=MaterialTheme.colorScheme.onSurfaceVariant)}
      }

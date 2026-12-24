@@ -185,7 +185,9 @@ class MainActivity: ComponentActivity() {
    var deletingSet by remember { mutableStateOf<WorshipSet?>(null) }
    var removingEntry by remember{mutableStateOf<Pair<WorshipSet,Int>?>(null)}
    var restoreDraft by remember { mutableStateOf<Pair<List<Song>,List<WorshipSet>>?>(null) }
-   val formOpen=bulkImport||discovery||letrasSearch||removingEntry!=null||editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog||settingsDialog||profileDialog||metronomeDialog||restoreDraft!=null
+   var sortingLibrary by remember{mutableStateOf<List<Song>?>(null)}
+   var sortingSet by remember{mutableStateOf<WorshipSet?>(null)}
+   val formOpen=sortingLibrary!=null||sortingSet!=null||bulkImport||discovery||letrasSearch||removingEntry!=null||editor||setEditor||deleting!=null||deletingSet!=null||accessDialog||loginDialog||settingsDialog||profileDialog||metronomeDialog||restoreDraft!=null
    fun acceptCatalog(c:CloudCatalog){
     if(!prefs.getBoolean("cloud_cache_initialized",false)){prefs.edit().putString("pre_cloud_songs",prefs.getString("songs_v1",null)).putString("pre_cloud_sets",prefs.getString("sets_v1",null)).putBoolean("cloud_cache_initialized",true).commit()}
     prefs.edit().putString("songs_v1",c.songs.toString()).putString("sets_v1",c.repertories.toString()).apply()
@@ -342,6 +344,12 @@ class MainActivity: ComponentActivity() {
    val catalogTitles=remember(viewSongs){viewSongs.map{it.title}}
    val folderMembership=remember(folderStore,foldersRevision,catalogTitles){folders.associateWith{resolveFolderTitles(folderStore.getStringSet(it,emptySet()).orEmpty(),catalogTitles)}}
    val folderSongs=folderFilter?.let{folderMembership[it].orEmpty()}
+   val orderStore=remember(favoriteOwner,personal){getSharedPreferences("hymn_order_v1_"+(if(personal)"personal" else favoriteOwner),MODE_PRIVATE)}
+   var orderRevision by remember{mutableIntStateOf(0)}
+   val orderScope=when{tab=="Favoritas"->"favorites";tab=="Músicas"&&folderFilter!=null->"folder:"+folderFilter;else->"all"}
+   val scopedSongs=remember(viewSongs,tab,folderSongs,viewFavorites){sortedSongs(viewSongs.filter{(tab!="Músicas"||folderSongs==null||it.title in folderSongs)&&(tab!="Favoritas"||it.title in viewFavorites)})}
+   val orderedScope=remember(scopedSongs,orderStore,orderScope,orderRevision){applyHymnOrder(scopedSongs,readHymnOrder(orderStore,orderScope),::songOrderIdentity)}
+   val allOrdered=remember(viewSongs,orderStore,orderRevision){applyHymnOrder(sortedSongs(viewSongs),readHymnOrder(orderStore,"all"),::songOrderIdentity)}
    var search by rememberSaveable { mutableStateOf("") }
    var selected by remember { mutableStateOf<Song?>(null) }
    var offlineMode by rememberSaveable{mutableStateOf(false)}
@@ -476,7 +484,19 @@ class MainActivity: ComponentActivity() {
      sessionProvider={val active=session?:throw AccessRevokedException();validSession(active)},
      onDismiss={accessDialog=false}
     )
-    if(setEditor&&(personal||leader)) SetEditor(currentSet,viewSongs,!personal&&busy,formError,personal||(!needsReload&&!draftConflict),if(!personal&&needsReload){{reloadDraft()}}else null,onDismiss={if(personal||!busy){setEditor=false;formError=""}},onSave={v->saveView(viewSongs,viewSets.filter{it.id!=v.id}+v){if(!personal)runCatching{MeetingReminder.reconcile(backupContext,viewSets.filter{it.id!=v.id}+v)};setEditor=false}},allowUnknownKey=personal)
+    sortingLibrary?.let{original->
+      HymnOrderDialog("Organizar hinos",original.mapIndexed{i,s->HymnOrderItem(i,s.title,s.artist)},onDismiss={sortingLibrary=null},onSave={ids->
+       writeHymnOrder(orderStore,orderScope,ids.map{songOrderIdentity(original[it])});orderRevision++;sortingLibrary=null;status="Ordem dos hinos salva neste celular."
+      },onReset={original.indices.sortedBy{foldSearch(original[it].title)}})
+     }
+     sortingSet?.let{original->
+      val unchanged=viewSets.find{it.id==original.id}==original
+      HymnOrderDialog("Organizar repertório",original.entries.mapIndexed{i,e->HymnOrderItem(i,e.first,e.second.takeIf{it.isNotBlank()}?.let{"Tom "+it}.orEmpty())},busy=!personal&&busy,canSave=canChange&&unchanged&&(personal||(!needsReload&&!draftConflict)),error=if(!unchanged)"O repertório mudou. Feche e abra novamente." else formError,onDismiss={if(personal||!busy){sortingSet=null;resetForm()}},onSave={ids->
+       val changed=original.copy(entries=ids.map{original.entries[it]})
+       saveView(viewSongs,viewSets.map{if(it.id==changed.id)changed else it}){sortingSet=null}
+      })
+     }
+     if(setEditor&&(personal||leader)) SetEditor(currentSet,viewSongs,!personal&&busy,formError,personal||(!needsReload&&!draftConflict),if(!personal&&needsReload){{reloadDraft()}}else null,onDismiss={if(personal||!busy){setEditor=false;formError=""}},onSave={v->saveView(viewSongs,viewSets.filter{it.id!=v.id}+v){if(!personal)runCatching{MeetingReminder.reconcile(backupContext,viewSets.filter{it.id!=v.id}+v)};setEditor=false}},allowUnknownKey=personal)
     if(letrasSearch) LetrasSearchDialog(search,onDismiss={letrasSearch=false},onRegister={title,artist->letrasSearch=false;startSong(Song(title,artist,"","Adoração",""))})
     if(discovery) OnlineMusicDialog(search,true,viewSongs.map{it.title},onDismiss={discovery=false},onAdd={item->
      discovery=false;startSong(Song(item.title,item.artist,"","Adoração",""))
@@ -503,7 +523,8 @@ class MainActivity: ComponentActivity() {
      val old=editing
      val updatedSets=if(old!=null&&old.title!=item.title)updateSetReferences(viewSets,old.title,item.title) else viewSets
      saveView(viewSongs.filter{it.title!=old?.title}+item,updatedSets){
-      if(old==null)associateFolder(listOf(item.title)) else if(old.title!=item.title)replaceFolderTitle(old.title,item.title)
+      if(old!=null&&old!=item){replaceHymnOrderIdentity(orderStore,songOrderIdentity(old),songOrderIdentity(item));orderRevision++}
+       if(old==null)associateFolder(listOf(item.title)) else if(old.title!=item.title)replaceFolderTitle(old.title,item.title)
       if(old!=null&&old.title in viewFavorites){changeViewFavorites(viewFavorites-old.title+item.title)}
       category="Todas";search="";if(old==null)tab="Músicas"
       openSong(item)
@@ -517,7 +538,8 @@ class MainActivity: ComponentActivity() {
       val occurrences=if(stillExists)0 else viewSets.sumOf{set->set.entries.count{it.first==item.title}}
      AlertDialog(onDismissRequest={if(!busy)deleting=null},title={Text("Excluir letra salva?")},text={Column{Text(item.title);Text(if(personal)"O hino será excluído da sua pasta pessoal. Arquivos originais do celular serão preservados." else "O hino será excluído do catálogo compartilhado do grupo.");if(occurrences>0)Text("Ela também será removida de "+occurrences+" posições nos repertórios.");if(formError.isNotBlank())Text(formError,color=MaterialTheme.colorScheme.error);if(needsReload)TextButton(enabled=!busy,onClick={reloadDraft()}){Text("Atualizar catálogo")}}},confirmButton={TextButton(enabled=canChange&&(personal||(!needsReload&&!draftConflict)),onClick={
       saveView(remaining,if(stillExists)viewSets else updateSetReferences(viewSets,item.title,null)){
-       if(!stillExists){replaceFolderTitle(item.title,null);changeViewFavorites(viewFavorites-item.title)};selected=null;deleting=null
+       if(item !in remaining){replaceHymnOrderIdentity(orderStore,songOrderIdentity(item),null);orderRevision++}
+        if(!stillExists){replaceFolderTitle(item.title,null);changeViewFavorites(viewFavorites-item.title)};selected=null;deleting=null
       }
      }){Text(if(busy)"Excluindo..." else "Excluir")}},dismissButton={TextButton(enabled=!busy,onClick={deleting=null}){Text("Cancelar")}})
     }
@@ -647,8 +669,9 @@ class MainActivity: ComponentActivity() {
            if(set.entries.isEmpty())Text("Louvores ainda não definidos",color=MaterialTheme.colorScheme.onSurfaceVariant)
            val firstAvailable=set.entries.indexOfFirst{e->viewSongs.any{it.title==e.first}}
            if(firstAvailable>=0) Button(onClick={openEntry(set,firstAvailable);stage=true},modifier=Modifier.fillMaxWidth()){Text("Iniciar culto • modo palco")}
-           Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
-            if(canChange) TextButton(onClick={resetForm();currentSet=set;setEditor=true}){Text("Editar")}
+           if(canChange&&set.entries.size>1) OutlinedButton(enabled=!busy,onClick={resetForm();sortingSet=set},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Menu,contentDescription=null);Text("  Organizar hinos")}
+            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+             if(canChange) TextButton(onClick={resetForm();currentSet=set;setEditor=true}){Text("Editar")}
             if(canChange) TextButton(onClick={resetForm();deletingSet=set}){Text("Excluir")}
            }
            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
@@ -686,18 +709,21 @@ class MainActivity: ComponentActivity() {
           if(folderFilter!=null)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){TextButton(onClick={openFolder(null)}){Text("‹ Todas as pastas")};Text(folderFilter.orEmpty(),fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))}
           if(foldersOpen) SongFoldersDialog(folderStore,viewSongs,onChanged={foldersRevision++;openFolder(it)},onDismiss={foldersOpen=false},initialFolder=folderEditName,onOpen={foldersOpen=false;openFolder(it)})
          }
-         val results=remember(viewSongs,category,tab,viewFavorites,search,folderSongs,folderMembership){
+         if((tab=="Músicas"||tab=="Favoritas")&&orderedScope.size>1) OutlinedButton(onClick={sortingLibrary=orderedScope},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Menu,contentDescription=null);Text("  Organizar hinos")}
+          val orderingBase=if(search.isNotBlank()&&search.trim().removePrefix("#").toIntOrNull()==null&&tab=="Músicas"&&folderSongs!=null)allOrdered else orderedScope
+          val results=remember(orderingBase,category,tab,viewFavorites,search,folderSongs,folderMembership){
          val term=foldSearch(search)
          val inNamedFolders=if(term.isEmpty())emptySet<String>() else folderMembership.filterKeys{foldSearch(it).contains(term)}.values.flatten().toSet()
-         sortedSongs(viewSongs.filter{(search.isNotBlank()||tab!="Músicas"||folderSongs==null||it.title in folderSongs)&&(category=="Todas"||it.category==category)&&(tab!="Favoritas"||it.title in viewFavorites)&&(matchesSearch(it,search)||it.title in inNamedFolders||(term.isNotEmpty()&&foldSearch(lyricsWithoutChords(it.lyrics)).contains(term)))})
+         val requestedNumber=search.trim().removePrefix("#").toIntOrNull()
+          orderingBase.mapIndexedNotNull{i,item->if((category=="Todas"||item.category==category)&&(requestedNumber==i+1||matchesSearch(item,search)||item.title in inNamedFolders||(term.isNotEmpty()&&foldSearch(lyricsWithoutChords(item.lyrics)).contains(term))))(i+1) to item else null}
         }
         if(search.isNotBlank())Text("Busca por título e letra",style=MaterialTheme.typography.bodySmall)
         else if(tab=="Músicas"&&folderFilter!=null&&category!="Todas")TextButton(onClick={category="Todas"}){Text("Limpar filtro de categoria")}
         var visibleCount by remember(category,tab,search,folderFilter){mutableStateOf(60)}
         if(results.isEmpty())Text(when{tab=="Favoritas"&&search.isBlank()&&category=="Todas"->"Toque no coração de uma música para adicioná-la aqui.";tab=="Músicas"&&folderFilter!=null&&search.isBlank()&&folderSongs.isNullOrEmpty()->"Esta pasta ainda não tem louvores disponíveis. Toque em Editar para incluir hinos já cadastrados ou importe os arquivos da pasta.";else->"Nenhuma música encontrada."},color=MaterialTheme.colorScheme.onSurfaceVariant)
         else Text("${results.size} "+if(results.size==1)"música" else "músicas",color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
-        results.take(visibleCount).forEach{item->
-         SimpleSongRow(item,item.title in viewFavorites,onOpen={openSong(item)},onFavorite={changeViewFavorites(if(item.title in viewFavorites)viewFavorites-item.title else viewFavorites+item.title)},onDelete=if(canChange){{resetForm();deleting=item}}else null)
+        results.take(visibleCount).forEach{(number,item)->
+          SimpleSongRow(item,item.title in viewFavorites,number=number,onOpen={openSong(item)},onFavorite={changeViewFavorites(if(item.title in viewFavorites)viewFavorites-item.title else viewFavorites+item.title)},onDelete=if(canChange){{resetForm();deleting=item}}else null)
         }
         if(results.size>visibleCount) OutlinedButton(onClick={visibleCount+=60},modifier=Modifier.fillMaxWidth()){Text("Mostrar mais músicas")}
        }
@@ -774,9 +800,11 @@ private fun SimpleCategoryPicker(value:String,onChange:(String)->Unit,includeAll
 }
 
 @Composable
-private fun SimpleSongRow(item:Song,favorite:Boolean,onOpen:()->Unit,onFavorite:()->Unit,onDelete:(()->Unit)?=null){
+private fun SimpleSongRow(item:Song,favorite:Boolean,number:Int,onOpen:()->Unit,onFavorite:()->Unit,onDelete:(()->Unit)?=null){
  Card(onClick=onOpen,shape=RoundedCornerShape(10.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),modifier=Modifier.fillMaxWidth()){
   Row(Modifier.padding(horizontal=14.dp,vertical=8.dp).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
+   HymnNumber(number)
+   Spacer(Modifier.width(12.dp))
    Column(Modifier.weight(1f)){
     Text(item.title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Medium)
     val info=listOf(item.artist,item.key.takeIf{it.isNotBlank()}?.let{"Tom "+it}.orEmpty(),item.category).filter{it.isNotBlank()}.joinToString(" • ")
@@ -920,6 +948,7 @@ fun SetEditor(initial:WorshipSet?,songs:List<Song>,busy:Boolean,error:String,all
  val context=LocalContext.current
  var songQuery by rememberSaveable { mutableStateOf("") }
  var entries by remember{mutableStateOf(initial?.entries?:emptyList())}
+ var arranging by remember{mutableStateOf(false)}
  AlertDialog(onDismissRequest=onDismiss,title={Text("Culto ou ensaio")},text={
  Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
  if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
@@ -929,6 +958,7 @@ fun SetEditor(initial:WorshipSet?,songs:List<Song>,busy:Boolean,error:String,all
   val d=runCatching{java.time.LocalDate.parse(date)}.getOrDefault(java.time.LocalDate.now())
   android.app.DatePickerDialog(context,{_,y,m,day->date=java.time.LocalDate.of(y,m+1,day).toString()},d.year,d.monthValue-1,d.dayOfMonth).show()
  },modifier=Modifier.fillMaxWidth()){Text("Data • "+formatDate(date))}
+ if(entries.size>1)OutlinedButton(enabled=!busy,onClick={arranging=true},modifier=Modifier.fillMaxWidth()){Text("Arrastar para ordenar")}
  entries.forEachIndexed{i,e->
  Text("${i+1}. ${e.first}",fontWeight=FontWeight.Medium)
  OutlinedTextField(e.second,{v->entries=entries.mapIndexed{j,x->if(i==j)x.first to v else x}},enabled=!busy,label={Text("Tom")})
@@ -939,6 +969,7 @@ fun SetEditor(initial:WorshipSet?,songs:List<Song>,busy:Boolean,error:String,all
  SearchBar(songQuery,{songQuery=it},enabled=!busy)
  sortedSongs(songs.filter{matchesSearch(it,songQuery)}).forEach{song->TextButton(enabled=!busy,onClick={entries=entries+(song.title to song.key)}){Text("+ "+song.title)}}
  }},confirmButton={TextButton(enabled=!busy&&allowSave&&title.isNotBlank()&&entries.all{entry->songs.any{it.title==entry.first}}&&entries.all{validHymnKey(it.second,allowUnknownKey)}&&runCatching{java.time.LocalDate.parse(date)}.isSuccess,onClick={onSave(WorshipSet(initial?.id?:java.util.UUID.randomUUID().toString(),title.trim(),date,entries))}){Text(if(busy)"Salvando..." else "Salvar")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Cancelar")}})
+ if(arranging)HymnOrderDialog("Organizar hinos",entries.mapIndexed{i,e->HymnOrderItem(i,e.first,e.second)},onDismiss={arranging=false},onSave={ids->entries=ids.map{entries[it]};arranging=false})
 }
 
 @Composable
